@@ -131,7 +131,7 @@ export function AdminLayout({ children, isInitialSyncing = false }: { children: 
 
   // Sub-menu Permission Checks
   const hasSalesSub = can('sales', 'view_quotations') || can('sales', 'view_invoice') || can('sales', 'view_payment_in') || can('sales', 'view_sale_return') || (enableCounterSale && can('sales', 'view_counter_sale'));
-  const hasPurchaseSub = can('purchase', 'view_purchase_bill') || can('purchase', 'view_payment_out');
+  const hasPurchaseSub = can('purchase', 'view_purchase_bill') || can('purchase', 'view_payment_out') || can('purchase', 'view_purchase_return');
   const hasReportsSub = can('reports', 'view_account_statement') || can('reports', 'view_stock') || can('reports', 'view_receivable_summary') || can('reports', 'view_profitability') || can('reports', 'view_item_wise_sales') || can('reports', 'view_sale_report') || can('reports', 'view_purchase_report') || can('reports', 'view_party_wise_sale_purchase_report');
 
   // Offline and Syncing state tracking
@@ -331,6 +331,7 @@ export function AdminLayout({ children, isInitialSyncing = false }: { children: 
   const purchaseSubRoutes = [
     "/admin/purchase/purchase-bill",
     "/admin/purchase/payment-out",
+    "/admin/purchase/purchase-return",
   ];
   const reportsSubRoutes = [
     "/admin/reports/account-statement",
@@ -408,6 +409,7 @@ export function AdminLayout({ children, isInitialSyncing = false }: { children: 
     "/admin/purchase": tNav("purchase"),
     "/admin/purchase/purchase-bill": tNav("purchaseBill"),
     "/admin/purchase/payment-out": tNav("paymentOut"),
+    "/admin/purchase/purchase-return": tNav("purchaseReturn"),
     "/admin/expenses": tNav("expenses"),
     "/admin/customers": tNav("customers"),
     "/admin/products": tNav("products"),
@@ -950,6 +952,21 @@ export function AdminLayout({ children, isInitialSyncing = false }: { children: 
                       }`}
                     >
                       {tNav("paymentOut")}
+                    </Link>
+                  )}
+                  {can('purchase', 'view_purchase_return') && (
+                    <Link
+                      href={`/${locale}/admin/purchase/purchase-return`}
+                      prefetch={false}
+                      onClick={() => setSidebarOpen(false)}
+                      aria-current={pathWithoutLocale === "/admin/purchase/purchase-return" ? "page" : undefined}
+                      className={`rounded-md px-2 py-0.5 text-[11px] transition-all ${
+                        pathWithoutLocale === "/admin/purchase/purchase-return"
+                          ? "bg-accent/80 font-medium text-foreground"
+                          : "text-muted-foreground hover:bg-accent/50 hover:text-foreground"
+                      }`}
+                    >
+                      {tNav("purchaseReturn")}
                     </Link>
                   )}
                 </div>
