@@ -1802,6 +1802,7 @@
     "typePurchase": "خریداری",
     "typePurchaseBillPayment": "خریداری کی ادائیگی",
     "typeSaleReturn": "سیل ریٹرن",
+    "typePurchaseReturn": "پرچیز ریٹرن",
     "typeExpense": "خرچہ",
     "typeOpeningBalance": "ابتدائی بیلنس",
     "amount": "رقم",

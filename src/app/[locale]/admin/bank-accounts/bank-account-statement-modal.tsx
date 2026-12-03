@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useTranslations } from "next-intl";
 import { formatCurrency, formatStatementDate, cn } from "@/lib/utils";
-import { getDaysAgoHTMLDate, getTodayHTMLDate, parsePKTDateBoundary } from "@/lib/date-utils";
+import { getDaysAgoHTMLDate, getTodayHTMLDate, parsePKTDateBoundary, toHTMLDateString } from "@/lib/date-utils";
 import { db } from "@/lib/db/offline-db";
 import {
   Dialog,
@@ -125,6 +125,7 @@ export function BankAccountStatementModal({
         orders,
         purchaseBills,
         saleReturns,
+        purchaseReturns,
         expenses,
         vendorTransactions,
         cashAdjustments,
@@ -133,6 +134,7 @@ export function BankAccountStatementModal({
         db.orders.toArray(),
         db.purchase_bills.toArray(),
         db.sale_return_transactions.toArray(),
+        db.purchase_return_transactions.toArray(),
         db.expenses.toArray(),
         db.vendor_transactions.toArray(),
         db.cash_adjustments.toArray(),
@@ -156,6 +158,7 @@ export function BankAccountStatementModal({
               amount,
               direction: isPaymentOut ? "OUT" : "IN",
               dateTime: new Date(txnDate || Date.now()).toISOString(),
+              createdAt: new Date(t.created_at || txnDate || Date.now()).getTime(),
             });
           }
         }
@@ -177,6 +180,7 @@ export function BankAccountStatementModal({
               amount,
               direction: isPaymentOut ? "OUT" : "IN",
               dateTime: new Date(txnDate || Date.now()).toISOString(),
+              createdAt: new Date(t.created_at || txnDate || Date.now()).getTime(),
             });
           }
         }
@@ -198,6 +202,7 @@ export function BankAccountStatementModal({
               amount: paidAmount,
               direction: "IN",
               dateTime: new Date(orderDate || Date.now()).toISOString(),
+              createdAt: new Date(o.created_at || orderDate || Date.now()).getTime(),
             });
           }
         }
@@ -219,17 +224,19 @@ export function BankAccountStatementModal({
               amount: paidAmount,
               direction: "OUT",
               dateTime: new Date(pbDate || Date.now()).toISOString(),
+              createdAt: new Date(p.created_at || pbDate || Date.now()).getTime(),
             });
           }
         }
       });
 
       saleReturns.forEach((s: any) => {
+        if (s.is_delete === 1 || s.is_deleted === true) return;
         const method = s.paymentMethodId || s.payment_method_id;
         if (matchMethod(method)) {
           const paidAmount = Number(s.paidAmount || s.paid_amount || 0);
           if (paidAmount > 0) {
-            const voucherNo = s.return_number || null;
+            const voucherNo = s.return_number || s.returnNumber || null;
             const srDate = s.date || s.return_date || s.created_at;
             allTxns.push({
               id: String(s.id || s._id),
@@ -240,6 +247,31 @@ export function BankAccountStatementModal({
               amount: paidAmount,
               direction: "OUT",
               dateTime: new Date(srDate || Date.now()).toISOString(),
+              createdAt: new Date(s.created_at || srDate || Date.now()).getTime(),
+            });
+          }
+        }
+      });
+
+      purchaseReturns.forEach((pr: any) => {
+        if (pr.is_delete === 1 || pr.is_delete === "1" || pr.is_deleted === true) return;
+        const method = pr.paymentMethodId || pr.payment_method_id;
+        if (matchMethod(method, pr.paymentMethodName || pr.payment_method_name)) {
+          const receivedAmount = Number(pr.receivedAmount || pr.received_amount || 0);
+          if (receivedAmount > 0) {
+            const voucherNo = pr.return_number || pr.returnNumber || null;
+            const prDate = pr.date || pr.return_date || pr.created_at;
+            const pName = pr.partyName || pr.party_name;
+            allTxns.push({
+              id: String(pr.id || pr._id),
+              type: "Purchase Return",
+              rawType: "purchase_return",
+              voucherNo,
+              description: pName ? `Purchase Return Refund (${pName})` : "Purchase Return Refund",
+              amount: receivedAmount,
+              direction: "IN",
+              dateTime: new Date(prDate || Date.now()).toISOString(),
+              createdAt: new Date(pr.created_at || prDate || Date.now()).getTime(),
             });
           }
         }
@@ -261,6 +293,7 @@ export function BankAccountStatementModal({
               amount,
               direction: "OUT",
               dateTime: new Date(expDate || Date.now()).toISOString(),
+              createdAt: new Date(e.created_at || expDate || Date.now()).getTime(),
             });
           }
         }
@@ -288,12 +321,20 @@ export function BankAccountStatementModal({
               amount,
               direction: isReduce ? "OUT" : "IN",
               dateTime: new Date(caDate || Date.now()).toISOString(),
+              createdAt: new Date(ca.created_at || caDate || Date.now()).getTime(),
             });
           }
         }
       });
 
-      allTxns.sort((a, b) => new Date(a.dateTime).getTime() - new Date(b.dateTime).getTime());
+      allTxns.sort((a, b) => {
+        const dayA = toHTMLDateString(a.dateTime) || "";
+        const dayB = toHTMLDateString(b.dateTime) || "";
+        if (dayA !== dayB) return dayA.localeCompare(dayB);
+        const cDiff = (a.createdAt || 0) - (b.createdAt || 0);
+        if (cDiff !== 0) return cDiff;
+        return new Date(a.dateTime).getTime() - new Date(b.dateTime).getTime();
+      });
 
       const from = parsePKTDateBoundary(fromStr, false);
       const to = parsePKTDateBoundary(toStr, true);
@@ -505,6 +546,7 @@ export function BankAccountStatementModal({
       if (rawType === "payment_out") return t("typePaymentOut") || "Payment Out";
       if (rawType === "purchase_bill") return t("typePurchase") || "Purchase Bill";
       if (rawType === "sale_return") return t("typeSaleReturn") || "Sale Return";
+      if (rawType === "purchase_return") return t("typePurchaseReturn") || "Purchase Return";
       if (rawType === "expense") return t("typeExpense") || "Expense";
       if (rawType === "opening_balance") return t("typeOpeningBalance") || "Opening Balance";
       return row.type || "Transaction";

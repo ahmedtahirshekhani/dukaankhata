@@ -816,6 +816,7 @@ export function exportStockValuationLedgerToExcel(
     else if (m.type === "purchase") typeName = "Purchase Inward";
     else if (m.type === "sale") typeName = "Sale Outward";
     else if (m.type === "sale_return") typeName = "Sale Return Inward";
+    else if (m.type === "purchase_return") typeName = "Purchase Return Outward";
     else if (m.type === "adjustment_add") typeName = "Stock Adjustment (+)";
     else if (m.type === "adjustment_reduce") typeName = "Stock Adjustment (-)";
 

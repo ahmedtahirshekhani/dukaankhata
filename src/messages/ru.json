@@ -1794,6 +1794,7 @@
     "typePurchase": "Purchase",
     "typePurchaseBillPayment": "Purchase Payment",
     "typeSaleReturn": "Sale Return",
+    "typePurchaseReturn": "Purchase Return",
     "typeExpense": "Expense",
     "typeOpeningBalance": "Opening Balance",
     "amount": "Raqam",

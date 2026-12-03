@@ -92,11 +92,20 @@ export async function reconcileOfflinePartyBalance(partyId: string | number | un
       .filter((r: any) => !isItemDeleted(r) && String(r.customerId || r.customer_id || r.party_id || r.partyId || "").trim() === pIdStr)
       .toArray();
 
+    const purchaseReturns = await db.purchase_return_transactions
+      .filter((r: any) => !isItemDeleted(r) && String(r.partyId || r.party_id || "").trim() === pIdStr)
+      .toArray();
+
     const partyTransactions = await db.party_transactions
       .filter((t: any) => !isItemDeleted(t) && String(t.customerId || t.customer_id || t.party_id || t.partyId || "").trim() === pIdStr)
       .toArray();
 
-    const totalActive = orders.length + purchaseBills.length + saleReturns.length + partyTransactions.length;
+    const totalActive =
+      orders.length +
+      purchaseBills.length +
+      saleReturns.length +
+      purchaseReturns.length +
+      partyTransactions.length;
 
     let trueBalance = openingBalance;
     if (totalActive > 0) {
@@ -118,13 +127,25 @@ export async function reconcileOfflinePartyBalance(partyId: string | number | un
         return sum + (tot - paid);
       }, 0);
 
+      const netPurchaseReturns = purchaseReturns.reduce((sum, r: any) => {
+        const tot = Number(r.total_amount ?? r.totalAmount ?? r.return_amount ?? 0);
+        const received = Number(r.received_amount ?? r.receivedAmount ?? 0);
+        return sum + (tot - received);
+      }, 0);
+
       const netPayments = partyTransactions.reduce((sum, t: any) => {
         const amt = Number(t.payment_amount ?? t.amount ?? 0);
         const isPaymentIn = t.type === "payment-in" || t.type === "payment_in";
         return isPaymentIn ? sum - amt : sum + amt;
       }, 0);
 
-      trueBalance = openingBalance + netOrders - netReturns - netPurchases + netPayments;
+      trueBalance =
+        openingBalance +
+        netOrders -
+        netReturns -
+        netPurchases +
+        netPurchaseReturns +
+        netPayments;
     }
 
     trueBalance = Math.round(trueBalance * 100) / 100;

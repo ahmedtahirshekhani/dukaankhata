@@ -14,7 +14,7 @@ import { formatCurrency, formatStatementDate } from "@/lib/utils";
 
 type StatementTransaction = {
   id: string;
-  type: "order" | "payment_in" | "payment_out" | "purchase_bill" | "purchase_bill_payment" | "opening_balance" | "adjustment" | "sale_return";
+  type: "order" | "payment_in" | "payment_out" | "purchase_bill" | "purchase_bill_payment" | "opening_balance" | "adjustment" | "sale_return" | "purchase_return";
   orderValue: number | null;
   paidAmount: number | null;
   orderId?: string | null;
@@ -122,6 +122,7 @@ export default function CustomerTransactionsDetailPage() {
       purchase_bill_payment: tStatement("typePurchaseBillPayment") || "Purchase Payment",
       adjustment: tStatement("typeAdjustment") || "Adjustment",
       sale_return: tStatement("typeSaleReturn") || "Sale Return",
+      purchase_return: tStatement("typePurchaseReturn") || "Purchase Return",
       opening_balance: tStatement("typeOpeningBalance") || "Opening Balance",
     };
     return types[type] || type;

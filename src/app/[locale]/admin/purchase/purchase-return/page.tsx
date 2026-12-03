@@ -13,11 +13,14 @@ import {
   XIcon,
 } from "lucide-react";
 import { Pagination } from "@/components/ui/pagination";
+import { db } from "@/lib/db/offline-db";
 import {
   useOfflineProducts,
+  useOfflinePurchaseReturns,
   useOfflineCustomers,
   useOfflinePaymentMethodsWithBalance,
 } from "@/lib/hooks/useOfflineData";
+import { SyncEngine } from "@/lib/sync/sync-engine";
 import { useDebounce } from "@/hooks/use-debounce";
 import { formatCurrencyString } from "@/lib/utils";
 import {
@@ -163,10 +166,6 @@ export default function PurchaseReturnPage() {
     }));
   }, [rawProducts]);
 
-  // Phase 1 UI state — Phase 2 will connect this to Dexie + SyncEngine + APIs
-  const [localTransactions, setLocalTransactions] = useState<
-    PurchaseReturnTransaction[]
-  >([]);
   const [isPageLoading] = useState(false);
   const [error] = useState<string | null>(null);
 
@@ -283,35 +282,23 @@ export default function PurchaseReturnPage() {
     return found ? Number(found.currentBalance) || 0 : 0;
   }, [formPaymentMethodId, paymentMethods]);
 
-  // Filtered & sorted transactions (Phase 1 local; Phase 2 will read from useOfflinePurchaseReturns)
-  const allFilteredTransactions = useMemo(() => {
-    const q = debouncedSearch.trim().toLowerCase();
-    const filtered = localTransactions.filter((item) => {
-      if (filters.paymentMethod !== "all" && item.paymentMethodId !== filters.paymentMethod) {
-        return false;
-      }
-      if (filters.party !== "all" && item.partyId !== filters.party) {
-        return false;
-      }
-      if (q) {
-        const hay = [
-          item.returnNumber,
-          item.partyName,
-          item.billNo,
-          item.paymentMethodName,
-          String(item.totalAmount),
-        ]
-          .filter(Boolean)
-          .join(" ")
-          .toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
+  const rawOfflineTransactions = useOfflinePurchaseReturns(
+    debouncedSearch,
+    filters.paymentMethod,
+    filters.party
+  );
+  const loading = rawOfflineTransactions === undefined;
 
-    return [...filtered].sort((a, b) => {
-      const getDayTime = (entry: PurchaseReturnTransaction): number => {
-        const raw = entry.date || entry.return_date || entry.created_at;
+  const allFilteredTransactions = useMemo<PurchaseReturnTransaction[]>(() => {
+    if (!rawOfflineTransactions) return [];
+    return [...rawOfflineTransactions].sort((a: any, b: any) => {
+      const getDayTime = (entry: any): number => {
+        const raw =
+          entry.date ||
+          entry.return_date ||
+          entry.raw_date ||
+          entry.created_at ||
+          entry.createdAt;
         if (raw) {
           const parsed = safeDate(raw, new Date(0));
           if (!isNaN(parsed.getTime()) && parsed.getTime() > 0) {
@@ -328,15 +315,27 @@ export default function PurchaseReturnPage() {
       const timeB = getDayTime(b);
       if (timeA !== timeB) return timeB - timeA;
 
-      const createA = a.created_at ? new Date(a.created_at).getTime() : 0;
-      const createB = b.created_at ? new Date(b.created_at).getTime() : 0;
+      const createA = a.created_at
+        ? new Date(a.created_at).getTime()
+        : a.createdAt
+          ? new Date(a.createdAt).getTime()
+          : a.updated_at
+            ? new Date(a.updated_at).getTime()
+            : 0;
+      const createB = b.created_at
+        ? new Date(b.created_at).getTime()
+        : b.createdAt
+          ? new Date(b.createdAt).getTime()
+          : b.updated_at
+            ? new Date(b.updated_at).getTime()
+            : 0;
       if (createB !== createA) return createB - createA;
 
-      return String(b.returnNumber || b.id || "").localeCompare(
-        String(a.returnNumber || a.id || "")
+      return String(b.returnNumber || b.return_number || b.id || "").localeCompare(
+        String(a.returnNumber || a.return_number || a.id || "")
       );
-    });
-  }, [localTransactions, debouncedSearch, filters]);
+    }) as PurchaseReturnTransaction[];
+  }, [rawOfflineTransactions]);
 
   const totalPages = Math.ceil(allFilteredTransactions.length / pageSize) || 1;
   const transactions = allFilteredTransactions.slice(
@@ -484,7 +483,6 @@ export default function PurchaseReturnPage() {
     };
   };
 
-  // Phase 1 local handler — Phase 2 will persist to Dexie + SyncEngine + APIs
   const handleAdd = useCallback(async () => {
     if (!validateForm()) return;
 
@@ -493,18 +491,60 @@ export default function PurchaseReturnPage() {
       const payload = buildPayload();
       const party = parties.find((c: any) => c.id === formPartyId);
       const pm = paymentMethods.find((p: any) => p.id === formPaymentMethodId);
+      const newId = `local_pr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
       const now = new Date().toISOString();
 
-      const newRecord: PurchaseReturnTransaction = {
+      const { applyOfflinePurchaseReturnOutward } = await import(
+        "@/lib/db/offline-stock-manager"
+      );
+      const enrichedItems = await applyOfflinePurchaseReturnOutward({
+        items: payload.items,
+      });
+
+      await db.purchase_return_transactions.put({
         ...payload,
-        id: Date.now().toString(),
+        items: enrichedItems,
+        id: newId,
+        local_id: newId,
+        return_number: payload.returnNumber,
+        party_id: formPartyId,
+        partyId: formPartyId,
+        party_name: party?.name ?? "",
         partyName: party?.name ?? "",
+        total_amount: totalAmount,
+        totalAmount: totalAmount,
+        received_amount: receivedAmount,
+        receivedAmount: receivedAmount,
+        balance_due: balanceDue,
+        balanceDue: balanceDue,
+        payment_method_id: formPaymentMethodId,
+        paymentMethodId: formPaymentMethodId,
+        payment_method_name: pm?.name ?? "",
         paymentMethodName: pm?.name ?? "",
+        payment_ref_no: payload.paymentRefNo,
+        bill_no: payload.billNo,
+        bill_date: payload.billDate || null,
+        is_delete: 0,
+        is_deleted: false,
         created_at: now,
         updated_at: now,
-      };
+      });
 
-      setLocalTransactions((prev) => [newRecord, ...prev]);
+      // Offline Party Balance: goods returned (+totalAmount), refund received (-receivedAmount)
+      const { updateOfflinePartyBalance } = await import(
+        "@/lib/ledger/offline-ledger"
+      );
+      const netPartyDelta = Number((totalAmount - receivedAmount).toFixed(2));
+      await updateOfflinePartyBalance(formPartyId, netPartyDelta);
+
+      await SyncEngine.queueOperation(
+        "purchase_return_transactions",
+        "POST",
+        `/${locale}/api/purchase-return-transactions`,
+        { ...payload, localId: newId, partyName: party?.name ?? "" },
+        newId
+      );
+
       setShowAddDialog(false);
       resetForm();
       setErrorDialog({
@@ -542,7 +582,6 @@ export default function PurchaseReturnPage() {
     formReturnNumber,
   ]);
 
-  // Phase 1 local handler — Phase 2 will update Dexie + SyncEngine + APIs
   const handleEdit = useCallback(async () => {
     if (!selectedId) return;
     if (!validateForm()) return;
@@ -554,19 +593,103 @@ export default function PurchaseReturnPage() {
       const pm = paymentMethods.find((p: any) => p.id === formPaymentMethodId);
       const now = new Date().toISOString();
 
-      setLocalTransactions((prev) =>
-        prev.map((row) =>
-          row.id === selectedId
-            ? {
-                ...row,
-                ...payload,
-                partyName: party?.name ?? "",
-                paymentMethodName: pm?.name ?? "",
-                updated_at: now,
-              }
-            : row
-        )
-      );
+      const existing = await db.purchase_return_transactions.get(selectedId);
+      if (existing) {
+        const {
+          reverseOfflinePurchaseReturnOutward,
+          applyOfflinePurchaseReturnOutward,
+        } = await import("@/lib/db/offline-stock-manager");
+
+        // 1. Revert old stock & valuation
+        if (Array.isArray(existing.items) && existing.items.length > 0) {
+          await reverseOfflinePurchaseReturnOutward({ items: existing.items });
+        }
+
+        // 2. Apply new stock & valuation
+        const enrichedItems = await applyOfflinePurchaseReturnOutward({
+          items: payload.items,
+        });
+
+        await db.purchase_return_transactions.update(selectedId, {
+          ...existing,
+          ...payload,
+          items: enrichedItems,
+          return_number: payload.returnNumber,
+          party_id: formPartyId,
+          partyId: formPartyId,
+          party_name: party?.name ?? "",
+          partyName: party?.name ?? "",
+          total_amount: totalAmount,
+          totalAmount: totalAmount,
+          received_amount: receivedAmount,
+          receivedAmount: receivedAmount,
+          balance_due: balanceDue,
+          balanceDue: balanceDue,
+          payment_method_id: formPaymentMethodId,
+          paymentMethodId: formPaymentMethodId,
+          payment_method_name: pm?.name ?? "",
+          paymentMethodName: pm?.name ?? "",
+          payment_ref_no: payload.paymentRefNo,
+          bill_no: payload.billNo,
+          bill_date: payload.billDate || null,
+          created_at: existing.created_at || now,
+          updated_at: now,
+        });
+
+        // 3. Update offline party balance (handles party change cleanly)
+        const { updateOfflinePartyBalance } = await import(
+          "@/lib/ledger/offline-ledger"
+        );
+        const oldTotal = Number(
+          existing.totalAmount ?? existing.total_amount ?? existing.return_amount ?? 0
+        );
+        const oldReceived = Number(
+          existing.receivedAmount ?? existing.received_amount ?? 0
+        );
+        const oldPartyId = (existing.partyId || existing.party_id)?.toString() || formPartyId;
+        const oldNetDelta = oldTotal - oldReceived;
+        const newNetDelta = totalAmount - receivedAmount;
+
+        if (oldPartyId !== formPartyId) {
+          await updateOfflinePartyBalance(oldPartyId, -oldNetDelta);
+          await updateOfflinePartyBalance(formPartyId, newNetDelta);
+        } else {
+          await updateOfflinePartyBalance(formPartyId, newNetDelta - oldNetDelta);
+        }
+
+        const isMongoId = /^[0-9a-fA-F]{24}$/.test(selectedId);
+        if (!isMongoId) {
+          const pendingPost = await db.syncQueue
+            .where("localId")
+            .equals(selectedId)
+            .first();
+          if (pendingPost && pendingPost.method === "POST") {
+            pendingPost.data = {
+              ...payload,
+              localId: selectedId,
+              partyName: party?.name ?? "",
+            };
+            pendingPost.status = "pending";
+            await db.syncQueue.put(pendingPost);
+          } else {
+            await SyncEngine.queueOperation(
+              "purchase_return_transactions",
+              "PUT",
+              `/${locale}/api/purchase-return-transactions/${selectedId}`,
+              { ...payload, partyName: party?.name ?? "" },
+              selectedId
+            );
+          }
+        } else {
+          await SyncEngine.queueOperation(
+            "purchase_return_transactions",
+            "PUT",
+            `/${locale}/api/purchase-return-transactions/${selectedId}`,
+            { ...payload, partyName: party?.name ?? "" },
+            selectedId
+          );
+        }
+      }
 
       setShowEditDialog(false);
       resetForm();
@@ -586,6 +709,7 @@ export default function PurchaseReturnPage() {
       setIsSaving(false);
     }
   }, [
+    locale,
     selectedId,
     formPartyId,
     formPaymentMethodId,
@@ -605,14 +729,73 @@ export default function PurchaseReturnPage() {
     formReturnNumber,
   ]);
 
-  // Phase 1 local handler — Phase 2 will delete via Dexie + SyncEngine + APIs
   const handleDelete = useCallback(async () => {
     if (!transactionToDelete) return;
     setIsDeleting(true);
     try {
-      setLocalTransactions((prev) =>
-        prev.filter((row) => row.id !== transactionToDelete.id)
+      const existing = await db.purchase_return_transactions.get(
+        transactionToDelete.id
       );
+      if (existing && existing.is_delete !== 1 && existing.is_deleted !== true) {
+        // 1. Revert offline stock & valuation
+        const { reverseOfflinePurchaseReturnOutward } = await import(
+          "@/lib/db/offline-stock-manager"
+        );
+        if (Array.isArray(existing.items) && existing.items.length > 0) {
+          await reverseOfflinePurchaseReturnOutward({ items: existing.items });
+        }
+
+        await db.purchase_return_transactions.update(transactionToDelete.id, {
+          ...existing,
+          is_delete: 1,
+          is_deleted: true,
+          updated_at: new Date().toISOString(),
+        });
+
+        // 2. Revert offline party balance
+        const { updateOfflinePartyBalance } = await import(
+          "@/lib/ledger/offline-ledger"
+        );
+        const oldTotal = Number(
+          existing.totalAmount ?? existing.total_amount ?? existing.return_amount ?? 0
+        );
+        const oldReceived = Number(
+          existing.receivedAmount ?? existing.received_amount ?? 0
+        );
+        const targetPartyId = (
+          existing.partyId ||
+          existing.party_id ||
+          transactionToDelete.partyId
+        )?.toString();
+        if (targetPartyId) {
+          await updateOfflinePartyBalance(targetPartyId, -(oldTotal - oldReceived));
+        }
+
+        const isMongoId = /^[0-9a-fA-F]{24}$/.test(transactionToDelete.id);
+        let removedPendingCreate = false;
+        if (!isMongoId) {
+          const pendingPost = await db.syncQueue
+            .where("localId")
+            .equals(transactionToDelete.id)
+            .first();
+          if (pendingPost && pendingPost.method === "POST" && pendingPost.id) {
+            await db.syncQueue.delete(pendingPost.id);
+            removedPendingCreate = true;
+          }
+        }
+
+        if (!removedPendingCreate) {
+          const retNo = existing.return_number || existing.returnNumber || "";
+          await SyncEngine.queueOperation(
+            "purchase_return_transactions",
+            "DELETE",
+            `/${locale}/api/purchase-return-transactions/${transactionToDelete.id}${retNo ? `?return_number=${encodeURIComponent(retNo)}` : ""}`,
+            {},
+            transactionToDelete.id
+          );
+        }
+      }
+
       setShowDeleteDialog(false);
       setTransactionToDelete(null);
       setErrorDialog({
@@ -630,7 +813,7 @@ export default function PurchaseReturnPage() {
     } finally {
       setIsDeleting(false);
     }
-  }, [transactionToDelete, t, tCommon]);
+  }, [locale, transactionToDelete, t, tCommon]);
 
   const openAddDialog = () => {
     resetForm();
@@ -946,6 +1129,14 @@ export default function PurchaseReturnPage() {
       </div>
     </div>
   );
+
+  if (loading) {
+    return (
+      <div className="h-[80vh] flex items-center justify-center">
+        <Loader2Icon className="mx-auto h-12 w-12 animate-spin" />
+      </div>
+    );
+  }
 
   if (error) {
     return (
