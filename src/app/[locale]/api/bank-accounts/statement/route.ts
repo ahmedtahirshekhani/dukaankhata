@@ -9,7 +9,7 @@ import {
   updateUserLastActivity,
 } from "@/lib/db/mongodb";
 import { ObjectId } from "mongodb";
-import { parsePKTDateBoundary } from "@/lib/date-utils";
+import { parsePKTDateBoundary, toHTMLDateString } from "@/lib/date-utils";
 
 function escapeRegex(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -228,12 +228,26 @@ export async function GET(request: NextRequest) {
       ]
     };
 
+    const prQuery: any = {
+      user_id: userId,
+      is_deleted: { $ne: true },
+      is_delete: { $nin: [1, true, "1"] },
+      $or: [
+        { payment_method_id: pmStringQuery },
+        ...(isCashAccount ? [
+          { payment_method_id: { $in: ['cash', 'Cash', 'CASH', null, ''] } },
+          { payment_method_id: { $exists: false } }
+        ] : [])
+      ]
+    };
+
     const [
       customerTransactions,
       vendorTransactions,
       orders,
       purchaseBills,
       saleReturns,
+      purchaseReturns,
       expenses,
       cashAdjustments
     ] = await Promise.all([
@@ -242,6 +256,7 @@ export async function GET(request: NextRequest) {
       getCollection(COLLECTIONS.ORDERS).then(c => c.find(orderQuery).toArray()),
       getCollection(COLLECTIONS.PURCHASE_BILLS).then(c => c.find(pbQuery).toArray()),
       getCollection(COLLECTIONS.SALE_RETURN_TRANSACTIONS).then(c => c.find(srQuery).toArray()),
+      getCollection(COLLECTIONS.PURCHASE_RETURN_TRANSACTIONS).then(c => c.find(prQuery).toArray()),
       getCollection(COLLECTIONS.EXPENSES).then(c => c.find(expQuery).toArray()),
       getCollection(COLLECTIONS.CASH_ADJUSTMENTS).then(c => c.find(caQuery).toArray())
     ]);
@@ -263,7 +278,8 @@ export async function GET(request: NextRequest) {
           description: t.description || (isPaymentOut ? 'Payment to vendor' : 'Payment from vendor'),
           amount: amount,
           direction: isPaymentOut ? 'OUT' : 'IN',
-          dateTime: parseToISO(txnDate, t.created_at)
+          dateTime: parseToISO(txnDate, t.created_at),
+          createdAt: new Date(t.created_at || txnDate || Date.now()).getTime()
         });
       }
     });
@@ -288,7 +304,8 @@ export async function GET(request: NextRequest) {
           description: desc,
           amount: amount,
           direction: isPaymentOut ? 'OUT' : 'IN',
-          dateTime: parseToISO(txnDate, t.created_at)
+          dateTime: parseToISO(txnDate, t.created_at),
+          createdAt: new Date(t.created_at || txnDate || Date.now()).getTime()
         });
       }
     });
@@ -307,7 +324,8 @@ export async function GET(request: NextRequest) {
           description: 'Sale Invoice',
           amount: paidAmount,
           direction: 'IN',
-          dateTime: parseToISO(orderDate, o.created_at)
+          dateTime: parseToISO(orderDate, o.created_at),
+          createdAt: new Date(o.created_at || orderDate || Date.now()).getTime()
         });
       }
     });
@@ -326,7 +344,8 @@ export async function GET(request: NextRequest) {
           description: 'Purchase Bill',
           amount: paidAmount,
           direction: 'OUT',
-          dateTime: parseToISO(pbDate, p.created_at)
+          dateTime: parseToISO(pbDate, p.created_at),
+          createdAt: new Date(p.created_at || pbDate || Date.now()).getTime()
         });
       }
     });
@@ -345,7 +364,28 @@ export async function GET(request: NextRequest) {
           description: 'Sale Return Refund',
           amount: paidAmount,
           direction: 'OUT',
-          dateTime: parseToISO(srDate, s.created_at)
+          dateTime: parseToISO(srDate, s.created_at),
+          createdAt: new Date(s.created_at || srDate || Date.now()).getTime()
+        });
+      }
+    });
+
+    // Purchase Returns -> IN (refund received from vendor)
+    purchaseReturns.forEach(pr => {
+      const receivedAmount = Number(pr.received_amount || 0);
+      if (receivedAmount > 0) {
+        const voucherNo = pr.return_number || null;
+        const prDate = pr.date || pr.return_date || pr.created_at;
+        transactions.push({
+          id: pr._id.toString(),
+          type: 'Purchase Return',
+          rawType: 'purchase_return',
+          voucherNo: voucherNo,
+          description: pr.party_name ? `Purchase Return Refund (${pr.party_name})` : 'Purchase Return Refund',
+          amount: receivedAmount,
+          direction: 'IN',
+          dateTime: parseToISO(prDate, pr.created_at),
+          createdAt: new Date(pr.created_at || prDate || Date.now()).getTime()
         });
       }
     });
@@ -364,7 +404,8 @@ export async function GET(request: NextRequest) {
           description: e.category || e.description || 'Expense',
           amount: amount,
           direction: 'OUT',
-          dateTime: parseToISO(expDate, e.created_at)
+          dateTime: parseToISO(expDate, e.created_at),
+          createdAt: new Date(e.created_at || expDate || Date.now()).getTime()
         });
       }
     });
@@ -385,13 +426,22 @@ export async function GET(request: NextRequest) {
           description: desc,
           amount: amount,
           direction: isReduce ? 'OUT' : 'IN',
-          dateTime: parseToISO(caDate, ca.created_at)
+          dateTime: parseToISO(caDate, ca.created_at),
+          createdAt: new Date(ca.created_at || caDate || Date.now()).getTime()
         });
       }
     });
 
-    // Sort all transactions by date ascending
-    transactions.sort((a, b) => new Date(a.dateTime).getTime() - new Date(b.dateTime).getTime());
+    // Sort all transactions chronologically (PKT calendar day -> createdAt -> dateTime)
+    const sortByChronological = (a: any, b: any) => {
+      const dayA = toHTMLDateString(a.dateTime) || "";
+      const dayB = toHTMLDateString(b.dateTime) || "";
+      if (dayA !== dayB) return dayA.localeCompare(dayB);
+      const cDiff = (a.createdAt || 0) - (b.createdAt || 0);
+      if (cDiff !== 0) return cDiff;
+      return new Date(a.dateTime).getTime() - new Date(b.dateTime).getTime();
+    };
+    transactions.sort(sortByChronological);
 
     // Calculate balances and filter by date range
     let currentBalance = openingBalance;
@@ -433,8 +483,8 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    // Sort filtered transactions by date ascending (oldest entries on top)
-    filteredTransactions.sort((a, b) => new Date(a.dateTime).getTime() - new Date(b.dateTime).getTime());
+    // Sort filtered transactions chronologically (oldest entries on top)
+    filteredTransactions.sort(sortByChronological);
 
     // Virtual Opening Balance record
     const openingDate = from.getFullYear() <= 1970 && bankAccount.created_at

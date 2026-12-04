@@ -26,6 +26,7 @@ export class DukanKhataDB extends Dexie {
   payment_methods!: Table<any, string>;
   vendor_transactions!: Table<any, string>;
   sale_return_transactions!: Table<any, string>;
+  purchase_return_transactions!: Table<any, string>;
   transactions!: Table<any, string>;
   subscriptions!: Table<any, string>;
   configurations!: Table<any, string>;
@@ -208,6 +209,10 @@ export class DukanKhataDB extends Dexie {
     // v7: added cash_adjustments for Cash & Bank balance adjustments
     this.version(7).stores({
       cash_adjustments: 'id, payment_method_id, type, date, created_at'
+    });
+    // v8: added purchase_return_transactions for Vendor Purchase Returns (Debit Notes)
+    this.version(8).stores({
+      purchase_return_transactions: 'id, party_id, date, created_at'
     });
   }
 }

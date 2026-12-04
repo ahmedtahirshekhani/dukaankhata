@@ -663,6 +663,7 @@ export default function StockValuationLedgerPage() {
                           const isPurchase = m.type === "purchase";
                           const isSale = m.type === "sale";
                           const isReturn = m.type === "sale_return";
+                          const isPurchaseReturn = m.type === "purchase_return";
                           const isAdjustmentAdd = m.type === "adjustment_add";
                           const isAdjustmentReduce = m.type === "adjustment_reduce";
 
@@ -708,6 +709,11 @@ export default function StockValuationLedgerPage() {
                                     {isReturn && (
                                       <Badge className="bg-purple-500/15 text-purple-700 dark:text-purple-300 border-purple-500/30 text-[10px] font-semibold">
                                         Sale Return
+                                      </Badge>
+                                    )}
+                                    {isPurchaseReturn && (
+                                      <Badge className="bg-orange-500/15 text-orange-700 dark:text-orange-300 border-orange-500/30 text-[10px] font-semibold">
+                                        Purchase Return
                                       </Badge>
                                     )}
                                     {isAdjustmentAdd && (

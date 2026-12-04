@@ -413,6 +413,224 @@ export async function reInwardOfflineBatchOnSaleReturn(options: {
 }
 
 /**
+ * Applies outward inventory & valuation impact for a Purchase Return locally in Dexie.
+ * Returns enriched items (with batch_splits for FIFO rollback on Edit/Delete).
+ */
+export async function applyOfflinePurchaseReturnOutward(options: {
+  items: Array<{
+    id?: string;
+    productId?: string;
+    product_id?: string;
+    itemName?: string;
+    quantity: number;
+    rate?: number;
+    amount?: number;
+    cost_price?: number;
+    costPrice?: number;
+    batch_splits?: any[];
+  }>;
+}): Promise<any[]> {
+  const { items } = options;
+  if (!Array.isArray(items) || items.length === 0) return [];
+
+  const valuationMethod =
+    typeof window !== "undefined"
+      ? localStorage.getItem("setting_stockValuationMethod") || "average"
+      : "average";
+
+  const enrichedItems: any[] = [];
+
+  for (const item of items) {
+    const prodIdStr = (item.productId || item.product_id || "").toString();
+    const returnQty = Number(item.quantity) || 0;
+    const clonedItem: any = { ...item };
+
+    if (!prodIdStr || prodIdStr === "0" || returnQty <= 0) {
+      enrichedItems.push(clonedItem);
+      continue;
+    }
+
+    try {
+      const product = await db.products.get(prodIdStr);
+      if (!product) {
+        enrichedItems.push(clonedItem);
+        continue;
+      }
+
+      const pType = product.type;
+      const isGoods = !pType || pType === "goods" || pType === "good";
+      if (!isGoods) {
+        enrichedItems.push(clonedItem);
+        continue;
+      }
+
+      const currentQty = parseFloat(
+        product.quantity?.toString() || product.in_stock?.toString() || "0"
+      );
+      const currentCost = parseFloat(
+        product.cost_price?.toString() || product.purchase_price?.toString() || "0"
+      );
+      const returnRate =
+        Number(item.rate ?? item.cost_price ?? item.costPrice) || currentCost;
+      const newQty = roundToPrecision(currentQty - returnQty);
+
+      const updateFields: any = {
+        quantity: newQty,
+        in_stock: newQty,
+      };
+
+      if (valuationMethod === "average") {
+        const remainingVal = currentQty * currentCost - returnQty * returnRate;
+        if (newQty > 0 && remainingVal > 0) {
+          const newAvgCost = roundToPrecision(remainingVal / newQty, 2);
+          updateFields.cost_price = newAvgCost;
+          updateFields.cost_price_str = newAvgCost.toString();
+          updateFields.purchase_price = newAvgCost;
+        }
+      } else if (valuationMethod === "fifo") {
+        const consumed = await consumeOfflineBatchesOnSale({
+          productId: prodIdStr,
+          saleQty: returnQty,
+          fallbackCostPrice: returnRate,
+        });
+        clonedItem.batch_splits = consumed.consumed_batches;
+
+        // Update display cost_price to oldest remaining active batch
+        const batches = await db.inventory_batches
+          .where("product_id")
+          .equals(prodIdStr)
+          .toArray();
+        const activeBatches = batches
+          .filter(
+            (b: any) =>
+              (b.status === "active" || !b.status) &&
+              Number(b.remaining_quantity) > 0
+          )
+          .sort(
+            (a: any, b: any) =>
+              new Date(a.batch_date || a.created_at).getTime() -
+              new Date(b.batch_date || b.created_at).getTime()
+          );
+        if (activeBatches.length > 0 && Number(activeBatches[0].cost_price) > 0) {
+          const fifoCost = Number(activeBatches[0].cost_price);
+          updateFields.cost_price = fifoCost;
+          updateFields.cost_price_str = fifoCost.toString();
+          updateFields.purchase_price = fifoCost;
+        }
+      }
+
+      await db.products.update(prodIdStr, updateFields);
+    } catch (err) {
+      console.error("Failed to apply offline purchase return outward:", err);
+    }
+
+    enrichedItems.push(clonedItem);
+  }
+
+  return enrichedItems;
+}
+
+/**
+ * Reverses outward inventory & valuation impact for a Purchase Return locally in Dexie (on Edit/Delete).
+ */
+export async function reverseOfflinePurchaseReturnOutward(options: {
+  items: Array<{
+    productId?: string;
+    product_id?: string;
+    quantity: number;
+    rate?: number;
+    cost_price?: number;
+    costPrice?: number;
+    batch_splits?: any[];
+  }>;
+}): Promise<void> {
+  const { items } = options;
+  if (!Array.isArray(items) || items.length === 0) return;
+
+  const valuationMethod =
+    typeof window !== "undefined"
+      ? localStorage.getItem("setting_stockValuationMethod") || "average"
+      : "average";
+
+  for (const item of items) {
+    const prodIdStr = (item.productId || item.product_id || "").toString();
+    const returnQty = Number(item.quantity) || 0;
+    if (!prodIdStr || prodIdStr === "0" || returnQty <= 0) continue;
+
+    try {
+      const product = await db.products.get(prodIdStr);
+      if (!product) continue;
+
+      const pType = product.type;
+      const isGoods = !pType || pType === "goods" || pType === "good";
+      if (!isGoods) continue;
+
+      const currentQty = parseFloat(
+        product.quantity?.toString() || product.in_stock?.toString() || "0"
+      );
+      const currentCost = parseFloat(
+        product.cost_price?.toString() || product.purchase_price?.toString() || "0"
+      );
+      const returnRate =
+        Number(item.rate ?? item.cost_price ?? item.costPrice) || currentCost;
+      const newQty = roundToPrecision(currentQty + returnQty);
+
+      const updateFields: any = {
+        quantity: newQty,
+        in_stock: newQty,
+      };
+
+      if (valuationMethod === "average") {
+        if (currentQty > 0 && returnRate > 0) {
+          const restoredAvg = calculateMovingAverage(
+            currentQty,
+            currentCost,
+            returnQty,
+            returnRate
+          );
+          updateFields.cost_price = restoredAvg;
+          updateFields.cost_price_str = restoredAvg.toString();
+          updateFields.purchase_price = restoredAvg;
+        } else if (newQty > 0 && returnRate > 0) {
+          updateFields.cost_price = returnRate;
+          updateFields.cost_price_str = returnRate.toString();
+          updateFields.purchase_price = returnRate;
+        }
+      } else if (valuationMethod === "fifo") {
+        if (Array.isArray(item.batch_splits) && item.batch_splits.length > 0) {
+          await restoreOfflineBatchesOnSaleRevert({ consumedBatches: item.batch_splits });
+        }
+        const batches = await db.inventory_batches
+          .where("product_id")
+          .equals(prodIdStr)
+          .toArray();
+        const activeBatches = batches
+          .filter(
+            (b: any) =>
+              (b.status === "active" || !b.status) &&
+              Number(b.remaining_quantity) > 0
+          )
+          .sort(
+            (a: any, b: any) =>
+              new Date(a.batch_date || a.created_at).getTime() -
+              new Date(b.batch_date || b.created_at).getTime()
+          );
+        if (activeBatches.length > 0 && Number(activeBatches[0].cost_price) > 0) {
+          const fifoCost = Number(activeBatches[0].cost_price);
+          updateFields.cost_price = fifoCost;
+          updateFields.cost_price_str = fifoCost.toString();
+          updateFields.purchase_price = fifoCost;
+        }
+      }
+
+      await db.products.update(prodIdStr, updateFields);
+    } catch (err) {
+      console.error("Failed to reverse offline purchase return outward:", err);
+    }
+  }
+}
+
+/**
  * Auto-reconciles unfulfilled sales in Dexie offline database when a new batch is added offline.
  */
 export async function reconcileOfflineUnfulfilledSales(productId: string | number): Promise<void> {
@@ -1464,11 +1682,12 @@ export async function getOfflineProductStockValuationHistory(options: {
     ? (localStorage.getItem("setting_stockValuationMethod") || "average")
     : "average";
 
-  const [rawBatches, allPurchaseBills, allOrders, allSaleReturns, rawAdjustments, allParties] = await Promise.all([
+  const [rawBatches, allPurchaseBills, allOrders, allSaleReturns, allPurchaseReturns, rawAdjustments, allParties] = await Promise.all([
     db.inventory_batches.filter((b: any) => String(b.product_id) === prodIdStr || String(b.productId) === prodIdStr).toArray(),
     db.purchase_bills.toArray(),
     db.orders.toArray(),
     db.sale_return_transactions.toArray(),
+    db.purchase_return_transactions.toArray(),
     db.stock_adjustments.filter((a: any) => String(a.product_id) === prodIdStr || String(a.productId) === prodIdStr).toArray(),
     db.parties.toArray(),
   ]);
@@ -1743,6 +1962,57 @@ export async function getOfflineProductStockValuationHistory(options: {
     }
   }
 
+  // Purchase Returns (Outward)
+  for (const pr of allPurchaseReturns) {
+    if (pr.is_delete === 1 || pr.is_delete === "1" || pr.is_deleted === true) continue;
+    if (!Array.isArray(pr.items)) continue;
+    const matched = pr.items.filter((it: any) => String(it.productId || it.product_id) === prodIdStr);
+    for (const it of matched) {
+      const qty = Number(it.quantity) || 0;
+      if (qty <= 0) continue;
+      const retRate = Number(it.rate ?? it.costPrice ?? it.cost_price ?? product.cost_price ?? product.purchase_price) || 0;
+      const d = getExactTimestamp(pr.return_date || pr.date, pr.created_at);
+      const splits = Array.isArray(it.batch_splits) && it.batch_splits.length > 0 ? it.batch_splits : null;
+      const partyName = pr.partyName || pr.party_name || partyMap.get(String(pr.partyId || pr.party_id)) || "Supplier";
+      const refNo = pr.returnNumber || pr.return_number || `DRN-${String(pr.id || (pr as any)._id).slice(-6)}`;
+
+      if (valuationMethod === "fifo" && splits && splits.length > 0) {
+        splits.forEach((split: any, sIdx: number) => {
+          const splitQty = Number(split.quantity) || 0;
+          const splitCost = Number(split.cost_price) || retRate;
+          rawMovements.push({
+            id: `pr-${pr.id || (pr as any)._id}-${it.productId || it.product_id}-split-${sIdx}`,
+            date: d,
+            type: "purchase_return",
+            refNo,
+            partyName,
+            inwardQty: 0,
+            outwardQty: splitQty,
+            unitRate: splitCost,
+            costPrice: splitCost,
+            totalAmount: Math.round(splitQty * splitCost * 100) / 100,
+            batchNumber: split.batch_number || undefined,
+            batchSplits: [split],
+          });
+        });
+      } else {
+        rawMovements.push({
+          id: `pr-${pr.id || (pr as any)._id}-${it.productId || it.product_id}`,
+          date: d,
+          type: "purchase_return",
+          refNo,
+          partyName,
+          inwardQty: 0,
+          outwardQty: qty,
+          unitRate: retRate,
+          costPrice: retRate,
+          totalAmount: Math.round(qty * retRate * 100) / 100,
+          batchSplits: splits || [],
+        });
+      }
+    }
+  }
+
   // Stock Adjustments
   for (const adj of allAdjustments) {
     const isAdd = adj.action_type === "add";
@@ -1861,7 +2131,8 @@ export async function getOfflineProductStockValuationHistory(options: {
       adjustment_add: 2,
       sale_return: 3,
       sale: 4,
-      adjustment_reduce: 5,
+      purchase_return: 5,
+      adjustment_reduce: 6,
     };
 
     otherMoves.sort((a, b) => {
@@ -1930,6 +2201,14 @@ export async function getOfflineProductStockValuationHistory(options: {
           ? Math.max(0, roundToPrecision(runningValuation - cogs, 2))
           : roundToPrecision(runningBalance * effectiveRate, 2);
         impactFormula = `Adj (-): Reduced ${m.outwardQty} units @ ${effectiveRate} (COGS: ${cogs})`;
+      } else if (m.type === "purchase_return") {
+        runningBalance = roundToPrecision(runningBalance - m.outwardQty, 3);
+        effectiveRate = m.costPrice > 0 ? m.costPrice : lastKnownCost;
+        cogs = roundToPrecision(m.outwardQty * effectiveRate, 2);
+        runningValuation = runningBalance > 0
+          ? Math.max(0, roundToPrecision(runningValuation - cogs, 2))
+          : roundToPrecision(runningBalance * effectiveRate, 2);
+        impactFormula = `Purchase Return: Returned ${m.outwardQty} units @ ${effectiveRate}`;
       }
 
       return {
@@ -2011,6 +2290,19 @@ export async function getOfflineProductStockValuationHistory(options: {
         effectiveWac = runningWac;
         runningBalance = Math.round((runningBalance - outQty) * 1000) / 1000;
         wacFormula = `Adj (-): ${outQty} units reduced (WAC maintained @ ${runningWac})`;
+      } else if (m.type === "purchase_return") {
+        const outQty = m.outwardQty;
+        const retRate = m.unitRate > 0 ? m.unitRate : runningWac;
+        const newBal = Math.round((runningBalance - outQty) * 1000) / 1000;
+        const remVal = prevBal * prevWac - outQty * retRate;
+        if (newBal > 0 && remVal > 0) {
+          effectiveWac = roundToPrecision(remVal / newBal, 2);
+          runningWac = effectiveWac;
+        } else {
+          effectiveWac = runningWac;
+        }
+        runningBalance = newBal;
+        wacFormula = `Purchase Return: ${outQty} units @ ${retRate} -> WAC: ${effectiveWac}`;
       }
 
       // Zoho Books rule: Asset value = runningBalance * effectiveWac (negative when stock is negative)

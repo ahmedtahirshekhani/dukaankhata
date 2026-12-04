@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useLocale, useTranslations } from "next-intl";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Receipt, CreditCard } from "lucide-react";
+import { Receipt, CreditCard, RotateCcw } from "lucide-react";
 import { usePermissions } from "@/hooks/use-permissions";
 import { useRouter } from "next/navigation";
 import { useEffect } from "react";
@@ -16,7 +16,10 @@ export default function PurchaseModulePage() {
   const { can } = usePermissions();
   const router = useRouter();
 
-  const hasPurchaseSub = can('purchase', 'view_purchase_bill') || can('purchase', 'view_payment_out');
+  const hasPurchaseSub =
+    can('purchase', 'view_purchase_bill') ||
+    can('purchase', 'view_payment_out') ||
+    can('purchase', 'view_purchase_return');
 
   useEffect(() => {
     if (!hasPurchaseSub) {
@@ -39,6 +42,13 @@ export default function PurchaseModulePage() {
       icon: CreditCard,
       color: "bg-emerald-500/10 text-emerald-500 dark:bg-emerald-500/20",
     },
+    {
+      title: tNav("purchaseReturn"),
+      description: tNav("purchaseReturnDescription") || "Manage vendor purchase returns & debit notes",
+      href: `/${locale}/admin/purchase/purchase-return`,
+      icon: RotateCcw,
+      color: "bg-amber-500/10 text-amber-500 dark:bg-amber-500/20",
+    },
   ];
 
   return (
@@ -52,11 +62,12 @@ export default function PurchaseModulePage() {
         </p>
       </div>
 
-      <div className="grid gap-6 md:grid-cols-2">
+      <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
         {purchaseList
           .filter(item => {
             if (item.href.includes('purchase-bill') && !can('purchase', 'view_purchase_bill')) return false;
             if (item.href.includes('payment-out') && !can('purchase', 'view_payment_out')) return false;
+            if (item.href.includes('purchase-return') && !can('purchase', 'view_purchase_return')) return false;
             return true;
           })
           .map((item, idx) => {

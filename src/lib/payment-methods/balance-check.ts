@@ -89,7 +89,7 @@ export async function getServerPaymentMethodBalance(
   const userIdObj = toObjectId(userId);
   const ctCollection = await getCollection(COLLECTIONS.CUSTOMER_TRANSACTIONS);
 
-  const [ctItems, orderItems, pbItems, srItems, expItems] = await Promise.all([
+  const [ctItems, orderItems, pbItems, srItems, prItems, expItems] = await Promise.all([
     ctCollection.find({ user_id: userIdObj, payment_method_id: pmFilter }).toArray(),
     getCollection(COLLECTIONS.ORDERS).then((c) =>
       c
@@ -104,6 +104,16 @@ export async function getServerPaymentMethodBalance(
     ),
     getCollection(COLLECTIONS.SALE_RETURN_TRANSACTIONS).then((c) =>
       c.find({ user_id: userIdObj, payment_method_id: pmFilter }).toArray()
+    ),
+    getCollection(COLLECTIONS.PURCHASE_RETURN_TRANSACTIONS).then((c) =>
+      c
+        .find({
+          user_id: userIdObj,
+          payment_method_id: pmFilter,
+          is_deleted: { $ne: true },
+          is_delete: { $nin: [1, true, "1"] },
+        })
+        .toArray()
     ),
     getCollection(COLLECTIONS.EXPENSES).then((c) =>
       c.find({ user_id: userIdObj, payment_method_id: pmFilter }).toArray()
@@ -127,6 +137,10 @@ export async function getServerPaymentMethodBalance(
   srItems.forEach((s) => {
     const amt = Number(s.paid_amount) || 0;
     serverBalance -= amt;
+  });
+  prItems.forEach((pr) => {
+    const amt = Number(pr.received_amount) || 0;
+    serverBalance += amt; // IN (refund received from vendor)
   });
   expItems.forEach((e) => {
     const amt = Number(e.amount) || 0;

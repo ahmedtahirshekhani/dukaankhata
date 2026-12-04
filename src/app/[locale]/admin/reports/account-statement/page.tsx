@@ -232,6 +232,7 @@ export default function AccountStatementPage() {
       purchase_bill_payment: t("typePurchaseBillPayment"),
       adjustment: t("typeAdjustment"),
       sale_return: t("typeSaleReturn"),
+      purchase_return: t("typePurchaseReturn"),
       opening_balance: t("typeOpeningBalance"),
     };
     return types[type] || type;

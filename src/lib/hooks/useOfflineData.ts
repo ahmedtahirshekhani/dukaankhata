@@ -410,11 +410,12 @@ export function useOfflinePaymentMethodsWithBalance() {
       methods.unshift({ id: "cash", name: "Cash", bank_name: "Cash", opening_balance: 0, is_default: true });
     }
     
-    const [partyTransactions, orders, purchaseBills, saleReturns, expenses, vendorTransactions, cashAdjustments] = await Promise.all([
+    const [partyTransactions, orders, purchaseBills, saleReturns, purchaseReturns, expenses, vendorTransactions, cashAdjustments] = await Promise.all([
       db.party_transactions.toArray(),
       db.orders.toArray(),
       db.purchase_bills.toArray(),
       db.sale_return_transactions.toArray(),
+      db.purchase_return_transactions.toArray(),
       db.expenses.toArray(),
       db.vendor_transactions.toArray(),
       db.cash_adjustments.toArray(),
@@ -469,10 +470,20 @@ export function useOfflinePaymentMethodsWithBalance() {
       });
 
       saleReturns.forEach(s => {
+        if (s.is_delete === 1 || s.is_deleted === true) return;
         const sMethod = (s.paymentMethodId || s.payment_method_id);
         if (matchMethod(sMethod)) {
           const amount = parseFloat(s.paidAmount || s.paid_amount) || 0;
           currentBalance -= amount; // OUT
+        }
+      });
+
+      purchaseReturns.forEach(pr => {
+        if (pr.is_delete === 1 || pr.is_delete === "1" || pr.is_deleted === true) return;
+        const prMethod = (pr.paymentMethodId || pr.payment_method_id);
+        if (matchMethod(prMethod)) {
+          const amount = parseFloat(pr.receivedAmount || pr.received_amount) || 0;
+          currentBalance += amount; // IN (refund received from vendor)
         }
       });
 
@@ -659,6 +670,151 @@ export function useOfflineSaleReturns(
         if (createB !== createA) return createB - createA;
 
         return String(b.returnNumber || b.return_number || b.id || "").localeCompare(String(a.returnNumber || a.return_number || a.id || ""));
+      });
+  }, [searchQuery, filterPaymentMethodId, filterPartyId]);
+}
+
+export function useOfflinePurchaseReturns(
+  searchQuery: string = "",
+  filterPaymentMethodId: string = "all",
+  filterPartyId: string = "all",
+) {
+  return useSafeLiveQuery(async () => {
+    const allParties = await db.parties.toArray();
+    const partyMap = new Map(
+      allParties.map((p) => [(p.id || p._id)?.toString(), p.name]),
+    );
+
+    const allMethods = await db.payment_methods.toArray();
+    const methodMap = new Map(
+      allMethods.map((m) => [
+        (m.id || m._id)?.toString(),
+        m.name || m.bankName || m.bank_name,
+      ]),
+    );
+
+    const transactions = await db.purchase_return_transactions.toArray();
+
+    return transactions
+      .map((t) => {
+        const partyId = (t.partyId || t.party_id)?.toString() || "";
+        const paymentMethodId = (
+          t.paymentMethodId || t.payment_method_id
+        )?.toString() || "";
+        const formattedDate = t.date ? toHTMLDateString(t.date) : "";
+        const rawBillDate = t.billDate || t.bill_date;
+
+        const totalAmt = Number(t.totalAmount ?? t.total_amount ?? 0) || 0;
+        const receivedAmt = Number(t.receivedAmount ?? t.received_amount ?? 0) || 0;
+        const balDue =
+          t.balanceDue ??
+          t.balance_due ??
+          Number((totalAmt - receivedAmt).toFixed(2));
+
+        return {
+          ...t,
+          id: t.id,
+          partyId,
+          paymentMethodId,
+          returnNumber: t.returnNumber || t.return_number || "-",
+          totalAmount: totalAmt,
+          receivedAmount: receivedAmt,
+          balanceDue: balDue,
+          billNo: t.billNo || t.bill_no || "",
+          billDate: rawBillDate ? toHTMLDateString(rawBillDate) : "",
+          paymentRefNo: t.paymentRefNo || t.payment_ref_no || "",
+          raw_date: t.date,
+          return_date: t.return_date || t.date,
+          date: formattedDate,
+          created_at: t.created_at || t.createdAt,
+          updated_at: t.updated_at || t.updatedAt,
+          partyName: t.partyName || t.party_name || partyMap.get(partyId) || "-",
+          paymentMethodName:
+            t.paymentMethodName ||
+            t.payment_method_name ||
+            methodMap.get(paymentMethodId) ||
+            (paymentMethodId === "cash"
+              ? "Cash"
+              : paymentMethodId === "cheque"
+                ? "Cheque"
+                : "-"),
+        };
+      })
+      .filter((t) => {
+        if (t.is_delete === 1 || t.is_delete === "1" || t.is_deleted === true) {
+          return false;
+        }
+
+        let matches = true;
+
+        if (filterPaymentMethodId && filterPaymentMethodId !== "all") {
+          matches = matches && t.paymentMethodId === filterPaymentMethodId;
+        }
+
+        if (filterPartyId && filterPartyId !== "all") {
+          matches = matches && t.partyId === filterPartyId;
+        }
+
+        if (searchQuery) {
+          const lowerSearch = searchQuery.toLowerCase();
+          matches =
+            matches &&
+            ((t.partyName &&
+              t.partyName.toLowerCase().includes(lowerSearch)) ||
+              (t.paymentMethodName &&
+                t.paymentMethodName.toLowerCase().includes(lowerSearch)) ||
+              (t.returnNumber &&
+                t.returnNumber.toLowerCase().includes(lowerSearch)) ||
+              (t.billNo &&
+                t.billNo.toLowerCase().includes(lowerSearch)) ||
+              (t.totalAmount &&
+                t.totalAmount.toString().includes(searchQuery)) ||
+              (t.date && t.date.includes(searchQuery)));
+        }
+
+        return matches;
+      })
+      .sort((a, b) => {
+        const getReturnDayTime = (item: any): number => {
+          const raw =
+            item.raw_date ||
+            item.return_date ||
+            item.date ||
+            item.created_at ||
+            item.createdAt;
+          if (raw) {
+            const htmlDay = toHTMLDateString(raw);
+            if (htmlDay) return parseSafeDate(htmlDay).getTime();
+          }
+          return 0;
+        };
+
+        const timeA = getReturnDayTime(a);
+        const timeB = getReturnDayTime(b);
+
+        if (timeA !== timeB) {
+          return timeB - timeA;
+        }
+
+        const createA = a.created_at
+          ? new Date(a.created_at).getTime()
+          : a.createdAt
+            ? new Date(a.createdAt).getTime()
+            : a.updated_at
+              ? new Date(a.updated_at).getTime()
+              : 0;
+        const createB = b.created_at
+          ? new Date(b.created_at).getTime()
+          : b.createdAt
+            ? new Date(b.createdAt).getTime()
+            : b.updated_at
+              ? new Date(b.updated_at).getTime()
+              : 0;
+        if (createB !== createA) return createB - createA;
+
+        return String(b.returnNumber || b.return_number || b.id || "").localeCompare(
+          String(a.returnNumber || a.return_number || a.id || ""),
+        );
       });
   }, [searchQuery, filterPaymentMethodId, filterPartyId]);
 }

@@ -390,9 +390,10 @@ export async function reconcilePartyBalanceServer(
   const ordersCol = await getCollection(COLLECTIONS.ORDERS);
   const pbCol = await getCollection(COLLECTIONS.PURCHASE_BILLS);
   const srCol = await getCollection(COLLECTIONS.SALE_RETURN_TRANSACTIONS);
+  const prCol = await getCollection(COLLECTIONS.PURCHASE_RETURN_TRANSACTIONS);
   const ptCol = await getCollection(COLLECTIONS.PARTY_TRANSACTIONS);
 
-  const [orders, purchaseBills, saleReturns, partyTransactions] = await Promise.all([
+  const [orders, purchaseBills, saleReturns, purchaseReturns, partyTransactions] = await Promise.all([
     ordersCol.find({
       user_id: userObjId,
       $or: [
@@ -421,6 +422,14 @@ export async function reconcilePartyBalanceServer(
       ],
       ...notDeletedFilter,
     }).toArray(),
+    prCol.find({
+      user_id: userObjId,
+      $or: [
+        { party_id: { $in: partyMatches } },
+        { partyId: { $in: partyMatches } },
+      ],
+      ...notDeletedFilter,
+    }).toArray(),
     ptCol.find({
       user_id: userObjId,
       $or: [
@@ -433,7 +442,12 @@ export async function reconcilePartyBalanceServer(
     }).toArray(),
   ]);
 
-  const totalActive = orders.length + purchaseBills.length + saleReturns.length + partyTransactions.length;
+  const totalActive =
+    orders.length +
+    purchaseBills.length +
+    saleReturns.length +
+    purchaseReturns.length +
+    partyTransactions.length;
 
   let trueBalance = openingBalance;
   if (totalActive > 0) {
@@ -455,13 +469,25 @@ export async function reconcilePartyBalanceServer(
       return sum + (tot - paid);
     }, 0);
 
+    const netPurchaseReturns = purchaseReturns.reduce((sum, r: any) => {
+      const tot = Number(r.total_amount ?? r.return_amount ?? 0);
+      const received = Number(r.received_amount ?? 0);
+      return sum + (tot - received);
+    }, 0);
+
     const netPayments = partyTransactions.reduce((sum, t: any) => {
       const amt = Number(t.payment_amount ?? t.amount ?? 0);
       const isPaymentIn = t.type === "payment-in" || t.type === "payment_in";
       return isPaymentIn ? sum - amt : sum + amt;
     }, 0);
 
-    trueBalance = openingBalance + netOrders - netReturns - netPurchases + netPayments;
+    trueBalance =
+      openingBalance +
+      netOrders -
+      netReturns -
+      netPurchases +
+      netPurchaseReturns +
+      netPayments;
   }
 
   trueBalance = Math.round(trueBalance * 100) / 100;

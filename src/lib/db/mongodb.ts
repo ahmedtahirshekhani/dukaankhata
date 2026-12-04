@@ -116,6 +116,7 @@ export const COLLECTIONS = {
   CUSTOMER_TRANSACTIONS: "party_transaction", // Alias for backward compatibility
   VENDOR_TRANSACTIONS: "vendor_transaction",
   SALE_RETURN_TRANSACTIONS: "sale_return_transaction",
+  PURCHASE_RETURN_TRANSACTIONS: "purchase_return_transactions",
   PURCHASE_BILLS: "purchase_bills",
   PARTY_LEDGER_ENTRIES: "party_ledger_entries",
   CUSTOMER_LEDGER_ENTRIES: "party_ledger_entries", // Alias for backward compatibility
@@ -269,6 +270,12 @@ export async function createIndexes() {
     await safeIndex(COLLECTIONS.SALE_RETURN_TRANSACTIONS, { party_id: 1 });
     await safeIndex(COLLECTIONS.SALE_RETURN_TRANSACTIONS, { date: -1 });
     await safeIndex(COLLECTIONS.SALE_RETURN_TRANSACTIONS, { user_id: 1, return_number: 1 });
+
+    // Purchase return transactions collection indexes
+    await safeIndex(COLLECTIONS.PURCHASE_RETURN_TRANSACTIONS, { user_id: 1, date: -1 });
+    await safeIndex(COLLECTIONS.PURCHASE_RETURN_TRANSACTIONS, { user_id: 1, party_id: 1 });
+    await safeIndex(COLLECTIONS.PURCHASE_RETURN_TRANSACTIONS, { user_id: 1, return_number: 1 });
+    await safeIndex(COLLECTIONS.PURCHASE_RETURN_TRANSACTIONS, { user_id: 1, updated_at: -1 });
 
     // Party ledger collections indexes
     await safeIndex(COLLECTIONS.PARTY_LEDGER_ENTRIES, { user_id: 1, party_id: 1, effective_at: -1 });

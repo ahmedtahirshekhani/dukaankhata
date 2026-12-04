@@ -46,6 +46,7 @@ export async function GET(request: Request) {
       { name: 'payment_methods', key: COLLECTIONS.PAYMENT_METHODS },
       { name: 'vendor_transactions', key: COLLECTIONS.VENDOR_TRANSACTIONS },
       { name: 'sale_return_transactions', key: COLLECTIONS.SALE_RETURN_TRANSACTIONS },
+      { name: 'purchase_return_transactions', key: COLLECTIONS.PURCHASE_RETURN_TRANSACTIONS },
       { name: 'transactions', key: COLLECTIONS.TRANSACTIONS },
       { name: 'subscriptions', key: COLLECTIONS.SUBSCRIPTIONS },
       { name: 'configurations', key: COLLECTIONS.CONFIGURATIONS },
@@ -142,6 +143,7 @@ export async function GET(request: Request) {
       const activeOrders = (result.orders || []).filter((o: any) => o.status !== "cancelled" && o.status !== "deleted" && o.is_delete !== 1 && o.is_delete !== "1");
       const activePbs = (result.purchase_bills || []).filter((b: any) => b.status !== "cancelled" && b.status !== "deleted" && b.is_delete !== 1 && b.is_delete !== "1");
       const activeSrs = (result.sale_return_transactions || []).filter((r: any) => r.status !== "cancelled" && r.status !== "deleted" && r.is_delete !== 1 && r.is_delete !== "1");
+      const activePrs = (result.purchase_return_transactions || []).filter((r: any) => r.status !== "cancelled" && r.status !== "deleted" && r.is_delete !== 1 && r.is_delete !== "1" && r.is_deleted !== true);
       const activePts = (result.party_transactions || []).filter((t: any) => t.status !== "cancelled" && t.status !== "deleted" && t.is_delete !== 1 && t.is_delete !== "1");
 
       const partiesCol = await getCollection(COLLECTIONS.PARTIES);
@@ -152,9 +154,10 @@ export async function GET(request: Request) {
         const hasOrder = activeOrders.some((o: any) => String(o.customer_id || o.customerId || o.party_id || o.partyId || "") === pId);
         const hasPb = activePbs.some((b: any) => String(b.party_id || b.partyId || "") === pId);
         const hasSr = activeSrs.some((r: any) => String(r.customerId || r.customer_id || r.party_id || r.partyId || "") === pId);
+        const hasPr = activePrs.some((r: any) => String(r.partyId || r.party_id || "") === pId);
         const hasPt = activePts.some((t: any) => String(t.customerId || t.customer_id || t.party_id || t.partyId || "") === pId);
 
-        if (!hasOrder && !hasPb && !hasSr && !hasPt) {
+        if (!hasOrder && !hasPb && !hasSr && !hasPr && !hasPt) {
           const trueBal = Number(p.opening_balance ?? 0);
           if (p.balance !== trueBal) {
             p.balance = trueBal;

@@ -50,7 +50,11 @@ const MODULE_SPECIFIC_ACTIONS: Record<string, string[]> = {
     'view_payment_out',
     'create_payment_out',
     'edit_payment_out',
-    'delete_payment_out'
+    'delete_payment_out',
+    'view_purchase_return',
+    'create_purchase_return',
+    'edit_purchase_return',
+    'delete_purchase_return'
   ],
   expenses: ['view', 'create', 'edit', 'delete'],
   reports: [
