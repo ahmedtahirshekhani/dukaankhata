@@ -278,11 +278,19 @@ export function BankAccountStatementModal({
       });
 
       expenses.forEach((e: any) => {
+        if (
+          e.source_type === "stock_adjustment" ||
+          e.sourceType === "stock_adjustment" ||
+          String(e.category || "").trim().toLowerCase() === "stock adjustment" ||
+          String(e.id || "").startsWith("exp_adj_")
+        ) {
+          return;
+        }
         const method = e.paymentMethodId || e.payment_method_id;
-        if (matchMethod(method)) {
+        if (matchMethod(method, e.paymentMethodName || e.payment_method_name)) {
           const amount = Number(e.amount || 0);
           if (amount > 0) {
-            const voucherNo = e.expense_number || e.expense_no || null;
+            const voucherNo = e.expense_number || e.expenseNumber || e.expense_no || null;
             const expDate = e.date || e.expense_date || e.created_at;
             allTxns.push({
               id: String(e.id || e._id),

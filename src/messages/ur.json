@@ -1880,7 +1880,17 @@
     "editExpense": "اخراج میں ایڈٹ",
     "deleteExpense": "اخراج ڈیلیٹ",
     "noExpenses": "کوئی اخراج نہیں ملا",
-    "filterByCategory": "زمرے سے فلٹر کریں"
+    "filterByCategory": "زمرے سے فلٹر کریں",
+    "paymentMethod": "ادائیگی کا طریقہ",
+    "selectPaymentMethod": "ادائیگی کا طریقہ منتخب کریں",
+    "paymentMethodRequired": "براہ کرم ادائیگی کا طریقہ منتخب کریں۔",
+    "filterByPaymentMethod": "ادائیگی کے طریقے سے فلٹر کریں",
+    "allPaymentMethods": "تمام ادائیگی کے طریقے",
+    "availableBalance": "دستیاب بیلنس",
+    "insufficientBalance": "منتخب ادائیگی کے طریقے میں بیلنس ناکافی ہے۔ دستیاب: Rs. {available}، درکار: Rs. {required}",
+    "nonCash": "نان کیش",
+    "cannotEditStockAdjustment": "اسٹاک ایڈجسٹمنٹ کے اخراجات کو یہاں سے ایڈٹ نہیں کیا جا سکتا۔ براہ کرم اسے اسٹاک ایڈجسٹمنٹ سے تبدیل کریں۔",
+    "cannotDeleteStockAdjustment": "اسٹاک ایڈجسٹمنٹ کے اخراجات کو یہاں سے ڈیلیٹ نہیں کیا جا سکتا۔ براہ کرم اسے اسٹاک ایڈجسٹمنٹ سے حذف کریں۔"
   },
   "dashboard": {
     "analyticalDashboard": "ڈیش بورڈ",

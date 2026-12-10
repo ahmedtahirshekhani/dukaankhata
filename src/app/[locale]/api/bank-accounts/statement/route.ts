@@ -192,6 +192,8 @@ export async function GET(request: NextRequest) {
 
     const expQuery: any = {
       user_id: userId,
+      source_type: { $ne: "stock_adjustment" },
+      category: { $ne: "Stock Adjustment" },
       $or: [
         { payment_method_id: pmStringQuery },
         ...(isCashAccount ? [

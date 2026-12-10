@@ -118,9 +118,10 @@ export const PaymentMethodDropdown = forwardRef<HTMLButtonElement, PaymentMethod
       isSuccess?: boolean;
     }>({ open: false, message: "" });
 
-    const offlineMethods = useOfflinePaymentMethods() || [];
+    const rawOfflineMethods = useOfflinePaymentMethods();
     
     const methods = React.useMemo(() => {
+      const offlineMethods = rawOfflineMethods || [];
       let allMethods = includeDefaultMethods ? [...DEFAULT_METHODS] : [];
 
       if (customMethods && customMethods.length > 0) {
@@ -153,7 +154,7 @@ export const PaymentMethodDropdown = forwardRef<HTMLButtonElement, PaymentMethod
         }
       }
       return allMethods;
-    }, [offlineMethods, includeDefaultMethods, customMethods]);
+    }, [rawOfflineMethods, includeDefaultMethods, customMethods]);
 
     const filteredMethods = React.useMemo(() => {
       if (!searchTerm.trim()) return methods;

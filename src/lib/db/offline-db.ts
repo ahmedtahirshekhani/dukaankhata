@@ -214,6 +214,10 @@ export class DukanKhataDB extends Dexie {
     this.version(8).stores({
       purchase_return_transactions: 'id, party_id, date, created_at'
     });
+    // v9: added payment_method_id index on expenses
+    this.version(9).stores({
+      expenses: 'id, date, category, payment_method_id'
+    });
   }
 }
 

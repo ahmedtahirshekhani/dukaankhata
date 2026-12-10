@@ -116,7 +116,22 @@ export async function getServerPaymentMethodBalance(
         .toArray()
     ),
     getCollection(COLLECTIONS.EXPENSES).then((c) =>
-      c.find({ user_id: userIdObj, payment_method_id: pmFilter }).toArray()
+      c
+        .find({
+          user_id: userIdObj,
+          source_type: { $ne: "stock_adjustment" },
+          category: { $ne: "Stock Adjustment" },
+          $or: [
+            { payment_method_id: pmFilter },
+            ...(isCash
+              ? [
+                  { payment_method_id: { $in: ["cash", "Cash", "CASH", null, ""] } },
+                  { payment_method_id: { $exists: false } },
+                ]
+              : []),
+          ],
+        })
+        .toArray()
     ),
   ]);
 
