@@ -53,7 +53,7 @@ export async function GET(request: Request) {
         expensesCollection.distinct("item_name", { user_id: userId }),
         expensesCollection
           .find(query)
-          .sort({ created_at: -1 })
+          .sort({ date: -1, created_at: -1, _id: -1 })
           .skip(skip)
           .limit(limit)
           .toArray(),

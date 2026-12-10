@@ -287,7 +287,10 @@ export function useOfflineExpenses(searchQuery: string = "") {
           ...e,
           expenseNumber: e.expenseNumber || e.expense_number || "-",
           itemName: e.itemName || e.item_name || "-",
+          raw_date: e.date,
           date: formattedDate,
+          created_at: e.created_at || e.createdAt,
+          updated_at: e.updated_at || e.updatedAt,
           paymentMethodId,
           paymentMethodName,
           sourceType: e.source_type || e.sourceType || (isStockAdj ? "stock_adjustment" : undefined),
@@ -307,9 +310,38 @@ export function useOfflineExpenses(searchQuery: string = "") {
         return true;
       })
       .sort((a, b) => {
-        const dateA = a.date ? new Date(a.date).getTime() : 0;
-        const dateB = b.date ? new Date(b.date).getTime() : 0;
-        return dateB - dateA;
+        const getExpenseDayTime = (item: any): number => {
+          const raw = item.raw_date || item.date || item.created_at || item.createdAt;
+          if (raw) {
+            const htmlDay = toHTMLDateString(raw);
+            if (htmlDay) return parseSafeDate(htmlDay).getTime();
+          }
+          return 0;
+        };
+
+        const timeA = getExpenseDayTime(a);
+        const timeB = getExpenseDayTime(b);
+        if (timeA !== timeB) return timeB - timeA;
+
+        const createA = a.created_at
+          ? new Date(a.created_at).getTime()
+          : a.createdAt
+            ? new Date(a.createdAt).getTime()
+            : a.updated_at
+              ? new Date(a.updated_at).getTime()
+              : 0;
+        const createB = b.created_at
+          ? new Date(b.created_at).getTime()
+          : b.createdAt
+            ? new Date(b.createdAt).getTime()
+            : b.updated_at
+              ? new Date(b.updated_at).getTime()
+              : 0;
+        if (createB !== createA) return createB - createA;
+
+        return String(b.expenseNumber || b.expense_number || b.id || "").localeCompare(
+          String(a.expenseNumber || a.expense_number || a.id || ""),
+        );
       });
   }, [searchQuery]);
 }

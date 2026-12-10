@@ -1042,7 +1042,7 @@ export async function recordStockAdjustmentOffline(options: {
         source_type: "stock_adjustment",
         source_id: adjId,
         ref_no: refNo,
-        created_at: dateIso,
+        created_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
       });
     }
@@ -1063,7 +1063,7 @@ export async function recordStockAdjustmentOffline(options: {
         source_type: "stock_adjustment",
         source_id: adjId,
         ref_no: refNo,
-        created_at: dateIso,
+        created_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
       });
     }
@@ -1594,7 +1594,7 @@ export async function updateStockAdjustmentOffline(options: {
           source_type: "stock_adjustment",
           source_id: adjustmentId,
           ref_no: oldAdj?.ref_no,
-          created_at: existingExp?.created_at || dateIso,
+          created_at: existingExp?.created_at || new Date().toISOString(),
           updated_at: new Date().toISOString(),
         });
       }
@@ -1615,7 +1615,7 @@ export async function updateStockAdjustmentOffline(options: {
           source_type: "stock_adjustment",
           source_id: adjustmentId,
           ref_no: oldAdj?.ref_no,
-          created_at: existingExp?.created_at || dateIso,
+          created_at: existingExp?.created_at || new Date().toISOString(),
           updated_at: new Date().toISOString(),
         });
       } else if (existingExp) {

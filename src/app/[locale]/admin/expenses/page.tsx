@@ -39,7 +39,7 @@ import { ConfirmDialog } from "@/components/dialogs/confirm-dialog";
 import { DataTable, type ColumnDef } from "@/components/ui/data-table";
 import { TableRowActions } from "@/components/ui/table-row-actions";
 import { DatePicker } from "@/components/ui/date-picker";
-import { formatReadableDate, getTodayHTMLDate, safeDate, toHTMLDateString, toSafeISOString } from "@/lib/date-utils";
+import { formatReadableDate, getTodayHTMLDate, parseSafeDate, toHTMLDateString, toSafeISOString } from "@/lib/date-utils";
 import { PageHeader } from "@/components/layout/page-header";
 import { ExpenseCategorySelector, DEFAULT_EXPENSE_CATEGORIES } from "@/components/selectors/expense-category-selector";
 import { PaymentMethodDropdown } from "@/components/dropdown/payment-method-dropdown";
@@ -252,18 +252,39 @@ export default function ExpensesPage() {
       });
     }
 
-    filtered.sort((a, b) => {
-      const timeA = safeDate(a.date).getTime();
-      const timeB = safeDate(b.date).getTime();
-      if (timeB !== timeA) {
-        return timeB - timeA;
-      }
-      const createdA = a.created_at ? new Date(a.created_at).getTime() : 0;
-      const createdB = b.created_at ? new Date(b.created_at).getTime() : 0;
-      if (createdB !== createdA) {
-        return createdB - createdA;
-      }
-      return String(b.id || "").localeCompare(String(a.id || ""));
+    filtered.sort((a: any, b: any) => {
+      const getExpenseDayTime = (item: any): number => {
+        const raw = item.raw_date || item.date || item.created_at || item.createdAt;
+        if (raw) {
+          const htmlDay = toHTMLDateString(raw);
+          if (htmlDay) return parseSafeDate(htmlDay).getTime();
+        }
+        return 0;
+      };
+
+      const timeA = getExpenseDayTime(a);
+      const timeB = getExpenseDayTime(b);
+      if (timeA !== timeB) return timeB - timeA;
+
+      const createA = a.created_at
+        ? new Date(a.created_at).getTime()
+        : a.createdAt
+          ? new Date(a.createdAt).getTime()
+          : a.updated_at
+            ? new Date(a.updated_at).getTime()
+            : 0;
+      const createB = b.created_at
+        ? new Date(b.created_at).getTime()
+        : b.createdAt
+          ? new Date(b.createdAt).getTime()
+          : b.updated_at
+            ? new Date(b.updated_at).getTime()
+            : 0;
+      if (createB !== createA) return createB - createA;
+
+      return String(b.expenseNumber || b.expense_number || b.id || "").localeCompare(
+        String(a.expenseNumber || a.expense_number || a.id || ""),
+      );
     });
 
     const startIndex = (page - 1) * pageSize;
