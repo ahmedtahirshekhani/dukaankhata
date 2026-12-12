@@ -1681,6 +1681,7 @@
     "inStock": "in stock",
     "overstockWarningProceed": "Do you want to proceed? Stock will be allowed to go negative.",
     "overstockProceed": "Proceed",
+    "stockCheckFailed": "Unable to check current stock. Please try again.",
     "edit_quotation": "Edit Quotation",
     "create_quotation": "Create Quotation",
     "party_details": "Party Details",
@@ -1880,7 +1881,17 @@
     "editExpense": "Edit Expense",
     "deleteExpense": "Delete Expense",
     "noExpenses": "No expenses found",
-    "filterByCategory": "Filter by Category"
+    "filterByCategory": "Filter by Category",
+    "paymentMethod": "Payment Method",
+    "selectPaymentMethod": "Select payment method",
+    "paymentMethodRequired": "Please select a payment method.",
+    "filterByPaymentMethod": "Filter by Payment Method",
+    "allPaymentMethods": "All Payment Methods",
+    "availableBalance": "Available Balance",
+    "insufficientBalance": "Insufficient balance in selected payment method. Available: Rs. {available}, required: Rs. {required}",
+    "nonCash": "Non-Cash",
+    "cannotEditStockAdjustment": "Stock adjustment expenses cannot be edited directly. Please manage them from Stock Adjustments.",
+    "cannotDeleteStockAdjustment": "Stock adjustment expenses cannot be deleted directly. Please manage them from Stock Adjustments."
   },
   "dashboard": {
     "analyticalDashboard": "Dashboard",

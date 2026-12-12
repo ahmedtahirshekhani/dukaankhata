@@ -1677,6 +1677,7 @@
     "inStock": "stock mein",
     "overstockWarningProceed": "Kya aap aage barhna chahte hain? Stock negative hone ki ijazat di jayegi.",
     "overstockProceed": "Proceed",
+    "stockCheckFailed": "Maujooda stock check nahi ho saka. Meherbani karke dobara koshish karein.",
     "edit_quotation": "Edit Quotation",
     "create_quotation": "Create Quotation",
     "party_details": "Party Details",
@@ -1872,7 +1873,17 @@
     "editExpense": "Kharcha Edit",
     "deleteExpense": "Kharcha Delete",
     "noExpenses": "Koi Kharcha Nahi Mila",
-    "filterByCategory": "Category se Filter Karein"
+    "filterByCategory": "Category se Filter Karein",
+    "paymentMethod": "Payment Method",
+    "selectPaymentMethod": "Payment method select karain",
+    "paymentMethodRequired": "Bara-e-meherbani payment method select karain.",
+    "filterByPaymentMethod": "Payment Method se Filter Karein",
+    "allPaymentMethods": "Tamam Payment Methods",
+    "availableBalance": "Dastiyab Balance",
+    "insufficientBalance": "Muntakhib payment method mein balance na kafi hai. Dastiyab: Rs. {available}, darkar: Rs. {required}",
+    "nonCash": "Non-Cash",
+    "cannotEditStockAdjustment": "Stock adjustment ke kharche ko yahan se edit nahi kiya ja sakta. Bara-e-meherbani isay Stock Adjustments se manage karain.",
+    "cannotDeleteStockAdjustment": "Stock adjustment ke kharche ko yahan se delete nahi kiya ja sakta. Bara-e-meherbani isay Stock Adjustments se manage karain."
   },
   "dashboard": {
     "analyticalDashboard": "Dashboard",

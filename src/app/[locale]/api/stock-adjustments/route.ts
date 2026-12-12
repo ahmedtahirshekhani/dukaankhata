@@ -255,7 +255,7 @@ export async function POST(request: NextRequest) {
           source_type: "stock_adjustment",
           source_id: newId,
           ref_no: refNo,
-          created_at: parsedDate,
+          created_at: new Date(),
           updated_at: new Date(),
         });
       }
@@ -276,7 +276,7 @@ export async function POST(request: NextRequest) {
           source_type: "stock_adjustment",
           source_id: newId,
           ref_no: refNo,
-          created_at: parsedDate,
+          created_at: new Date(),
           updated_at: new Date(),
         });
       }
@@ -976,7 +976,7 @@ export async function PUT(request: NextRequest) {
               updated_at: new Date(),
             },
             $setOnInsert: {
-              created_at: parsedDate,
+              created_at: new Date(),
             }
           },
           { upsert: true }
@@ -1004,7 +1004,7 @@ export async function PUT(request: NextRequest) {
               updated_at: new Date(),
             },
             $setOnInsert: {
-              created_at: parsedDate,
+              created_at: new Date(),
             }
           },
           { upsert: true }

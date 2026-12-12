@@ -20,6 +20,10 @@ type ExpenseItemInput = {
   qty?: number | string;
   rate?: number | string;
   amount?: number | string;
+  paymentMethodId?: string;
+  payment_method_id?: string;
+  paymentMethodName?: string;
+  payment_method_name?: string;
 };
 
 export async function GET(request: Request) {
@@ -38,22 +42,38 @@ export async function GET(request: Request) {
     const skip = (page - 1) * limit;
 
     const expensesCollection = await getCollection(COLLECTIONS.EXPENSES);
+    const pmCollection = await getCollection(COLLECTIONS.PAYMENT_METHODS);
     const userId = toObjectId(user.id);
 
     const query = { user_id: userId };
 
-    const [categoriesRaw, itemNamesRaw, expenseRows, totalCount] =
+    const [categoriesRaw, itemNamesRaw, expenseRows, totalCount, paymentMethodsDocs] =
       await Promise.all([
         expensesCollection.distinct("category", { user_id: userId }),
         expensesCollection.distinct("item_name", { user_id: userId }),
         expensesCollection
           .find(query)
-          .sort({ created_at: -1 })
+          .sort({ date: -1, created_at: -1, _id: -1 })
           .skip(skip)
           .limit(limit)
           .toArray(),
         expensesCollection.countDocuments(query),
+        pmCollection.find({ user_id: userId }).toArray(),
       ]);
+
+    const pmMap = new Map<string, string>(
+      paymentMethodsDocs.map((pm: any) => [
+        pm._id.toString(),
+        pm.bank_name || pm.name || "",
+      ]),
+    );
+    const defaultCashDoc = paymentMethodsDocs.find(
+      (pm: any) =>
+        pm.is_default ||
+        String(pm.bank_name || pm.name || "").toLowerCase().includes("cash"),
+    );
+    const defaultCashName =
+      defaultCashDoc?.bank_name || defaultCashDoc?.name || "Cash in Hand";
 
     const categories = categoriesRaw
       .filter(
@@ -69,20 +89,42 @@ export async function GET(request: Request) {
       )
       .sort((a, b) => a.localeCompare(b));
 
-    const expenses = expenseRows.map((row) => ({
-      id: row._id.toString(),
-      expenseNumber: row.expense_number ?? "",
-      date: row.date
-        ? toHTMLDateString(row.date)
-        : row.created_at
-          ? toHTMLDateString(row.created_at)
-          : "",
-      category: row.category ?? "",
-      itemName: row.item_name ?? row.description ?? "",
-      qty: Number(row.qty ?? 0),
-      rate: Number(row.rate ?? 0),
-      amount: Number(row.amount ?? 0),
-    }));
+    const expenses = expenseRows.map((row: any) => {
+      const isStockAdj =
+        row.source_type === "stock_adjustment" ||
+        String(row.category || "").trim().toLowerCase() === "stock adjustment";
+      const pmIdStr = isStockAdj
+        ? ""
+        : row.payment_method_id?.toString() || "cash";
+      const pmName = isStockAdj
+        ? ""
+        : row.payment_method_name ||
+          pmMap.get(pmIdStr) ||
+          (pmIdStr.toLowerCase() === "cash"
+            ? defaultCashName
+            : pmIdStr.toLowerCase() === "cheque"
+              ? "Cheque"
+              : defaultCashName);
+
+      return {
+        id: row._id.toString(),
+        expenseNumber: row.expense_number ?? "",
+        date: row.date
+          ? toHTMLDateString(row.date)
+          : row.created_at
+            ? toHTMLDateString(row.created_at)
+            : "",
+        category: row.category ?? "",
+        itemName: row.item_name ?? row.description ?? "",
+        qty: Number(row.qty ?? 0),
+        rate: Number(row.rate ?? 0),
+        amount: Number(row.amount ?? 0),
+        paymentMethodId: pmIdStr,
+        paymentMethodName: pmName,
+        sourceType: row.source_type || (isStockAdj ? "stock_adjustment" : undefined),
+        isStockAdjustment: isStockAdj,
+      };
+    });
 
     const totalPages = Math.ceil(totalCount / limit);
 
@@ -139,8 +181,34 @@ export async function POST(req: NextRequest) {
     const expenseDate = parseSafeDate(dateInput);
     const now = new Date();
     const userId = toObjectId(user.id);
+    const bodyPmId = String(body?.paymentMethodId ?? body?.payment_method_id ?? "").trim();
+    const bodyPmName = String(body?.paymentMethodName ?? body?.payment_method_name ?? "").trim();
 
-    const documents = lineItems.map((item) => {
+    const pmCollection = await getCollection(COLLECTIONS.PAYMENT_METHODS);
+
+    const resolvePaymentMethod = async (rawId: string, rawName: string) => {
+      const pmIdStr = rawId || "cash";
+      const isHardcoded = pmIdStr.toLowerCase() === "cash" || pmIdStr.toLowerCase() === "cheque";
+      if (!isHardcoded && !isValidObjectId(pmIdStr)) {
+        throw new Error("Valid payment method is required");
+      }
+      let storedId: ObjectId | string = isHardcoded ? pmIdStr.toLowerCase() : toObjectId(pmIdStr);
+      let resolvedName = rawName;
+      if (!isHardcoded && isValidObjectId(pmIdStr)) {
+        const pmDoc = await pmCollection.findOne({ _id: toObjectId(pmIdStr), user_id: userId });
+        if (pmDoc) {
+          resolvedName = pmDoc.bank_name || pmDoc.name || resolvedName;
+        }
+      } else if (!resolvedName) {
+        resolvedName = pmIdStr.toLowerCase() === "cheque" ? "Cheque" : "Cash in Hand";
+      }
+      return { storedId, pmIdStr, resolvedName };
+    };
+
+    const documents: any[] = [];
+    const amountByMethod = new Map<string, number>();
+
+    for (const item of lineItems) {
       const category = String(item.category ?? "").trim();
       const itemName = String(item.itemName ?? "").trim();
       const qty = Number(item.qty ?? 0);
@@ -154,7 +222,13 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      return {
+      const rawItemPmId = String(item.paymentMethodId ?? item.payment_method_id ?? bodyPmId).trim();
+      const rawItemPmName = String(item.paymentMethodName ?? item.payment_method_name ?? bodyPmName).trim();
+      const { storedId, pmIdStr, resolvedName } = await resolvePaymentMethod(rawItemPmId, rawItemPmName);
+
+      amountByMethod.set(pmIdStr, (amountByMethod.get(pmIdStr) || 0) + amount);
+
+      documents.push({
         _id:
           item.id && isValidObjectId(item.id)
             ? toObjectId(item.id)
@@ -162,7 +236,7 @@ export async function POST(req: NextRequest) {
         user_id: userId,
         expense_number: expenseNumber,
         date: expenseDate,
-        created_at: expenseDate,
+        created_at: now,
         updated_at: now,
         category,
         item_name: itemName,
@@ -170,8 +244,30 @@ export async function POST(req: NextRequest) {
         qty,
         rate,
         amount,
-      };
-    });
+        payment_method_id: storedId,
+        payment_method_name: resolvedName,
+      });
+    }
+
+    // Validate available balance per selected payment method on server
+    const { getServerPaymentMethodBalance } = await import("@/lib/payment-methods/balance-check");
+    for (const [pmIdStr, reqAmount] of Array.from(amountByMethod.entries())) {
+      const serverBalance = await getServerPaymentMethodBalance({
+        userId: user.id,
+        paymentMethodId: pmIdStr,
+      });
+      if (reqAmount > serverBalance) {
+        return NextResponse.json(
+          {
+            error: "insufficient_balance",
+            message: `Insufficient balance in selected payment method. Available: Rs. ${serverBalance.toFixed(2)}, Required: Rs. ${reqAmount.toFixed(2)}`,
+            availableBalance: serverBalance,
+            requiredAmount: reqAmount,
+          },
+          { status: 400 },
+        );
+      }
+    }
 
     const expensesCollection = await getCollection(COLLECTIONS.EXPENSES);
     const insertResult = await expensesCollection.insertMany(documents);

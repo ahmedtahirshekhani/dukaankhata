@@ -292,6 +292,7 @@ export async function createIndexes() {
 
     // Expenses collection indexes
     await safeIndex(COLLECTIONS.EXPENSES, { user_id: 1 });
+    await safeIndex(COLLECTIONS.EXPENSES, { user_id: 1, payment_method_id: 1 });
     await safeIndex(COLLECTIONS.EXPENSES, { date: -1 });
     await safeIndex(COLLECTIONS.EXPENSES, { expense_number: 1 });
     await safeIndex(COLLECTIONS.EXPENSES, { category: 1 });

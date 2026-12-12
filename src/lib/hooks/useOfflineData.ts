@@ -238,35 +238,111 @@ export function useOfflineOrders(
 }
 
 export function useOfflineExpenses(searchQuery: string = "") {
-  return useSafeLiveQuery(() => {
-    return db.expenses.toArray().then((expenses) => {
-      return expenses
-        .map((e) => {
-          const formattedDate = e.date ? toHTMLDateString(e.date) : "";
-          return {
-            ...e,
-            expenseNumber: e.expenseNumber || e.expense_number || "-",
-            itemName: e.itemName || e.item_name || "-",
-            date: formattedDate,
-          };
-        })
-        .filter((e) => {
-          if (searchQuery) {
-            const lowerSearch = searchQuery.toLowerCase();
-            return Boolean(
-              e.expenseNumber?.toLowerCase().includes(lowerSearch) ||
-              e.category?.toLowerCase().includes(lowerSearch) ||
-              e.itemName?.toLowerCase().includes(lowerSearch),
-            );
+  return useSafeLiveQuery(async () => {
+    const [expenses, allMethods] = await Promise.all([
+      db.expenses.toArray(),
+      db.payment_methods.toArray(),
+    ]);
+
+    const methodMap = new Map<string, string>(
+      allMethods.map((m) => [
+        (m.id || m._id)?.toString(),
+        m.name || m.bankName || m.bank_name || "",
+      ]),
+    );
+
+    const defaultCashMethod = allMethods.find(
+      (m) =>
+        m.is_default ||
+        String(m.bank_name || m.name || "").toLowerCase().includes("cash"),
+    );
+    const defaultCashName =
+      defaultCashMethod?.bank_name || defaultCashMethod?.name || "Cash in Hand";
+
+    return expenses
+      .map((e) => {
+        const formattedDate = e.date ? toHTMLDateString(e.date) : "";
+        const isStockAdj =
+          e.source_type === "stock_adjustment" ||
+          e.sourceType === "stock_adjustment" ||
+          String(e.category || "").trim().toLowerCase() === "stock adjustment" ||
+          String(e.id || "").startsWith("exp_adj_");
+
+        const rawPmId = (e.paymentMethodId || e.payment_method_id)?.toString() || "";
+        const paymentMethodId = isStockAdj ? "" : rawPmId || "cash";
+        let paymentMethodName = "";
+        if (!isStockAdj) {
+          paymentMethodName =
+            e.paymentMethodName ||
+            e.payment_method_name ||
+            methodMap.get(paymentMethodId) ||
+            (paymentMethodId.toLowerCase() === "cash"
+              ? defaultCashName
+              : paymentMethodId.toLowerCase() === "cheque"
+                ? "Cheque"
+                : defaultCashName);
+        }
+
+        return {
+          ...e,
+          expenseNumber: e.expenseNumber || e.expense_number || "-",
+          itemName: e.itemName || e.item_name || "-",
+          raw_date: e.date,
+          date: formattedDate,
+          created_at: e.created_at || e.createdAt,
+          updated_at: e.updated_at || e.updatedAt,
+          paymentMethodId,
+          paymentMethodName,
+          sourceType: e.source_type || e.sourceType || (isStockAdj ? "stock_adjustment" : undefined),
+          isStockAdjustment: isStockAdj,
+        };
+      })
+      .filter((e) => {
+        if (searchQuery) {
+          const lowerSearch = searchQuery.toLowerCase();
+          return Boolean(
+            e.expenseNumber?.toLowerCase().includes(lowerSearch) ||
+            e.category?.toLowerCase().includes(lowerSearch) ||
+            e.itemName?.toLowerCase().includes(lowerSearch) ||
+            e.paymentMethodName?.toLowerCase().includes(lowerSearch),
+          );
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        const getExpenseDayTime = (item: any): number => {
+          const raw = item.raw_date || item.date || item.created_at || item.createdAt;
+          if (raw) {
+            const htmlDay = toHTMLDateString(raw);
+            if (htmlDay) return parseSafeDate(htmlDay).getTime();
           }
-          return true;
-        })
-        .sort((a, b) => {
-          const dateA = a.date ? new Date(a.date).getTime() : 0;
-          const dateB = b.date ? new Date(b.date).getTime() : 0;
-          return dateB - dateA;
-        });
-    });
+          return 0;
+        };
+
+        const timeA = getExpenseDayTime(a);
+        const timeB = getExpenseDayTime(b);
+        if (timeA !== timeB) return timeB - timeA;
+
+        const createA = a.created_at
+          ? new Date(a.created_at).getTime()
+          : a.createdAt
+            ? new Date(a.createdAt).getTime()
+            : a.updated_at
+              ? new Date(a.updated_at).getTime()
+              : 0;
+        const createB = b.created_at
+          ? new Date(b.created_at).getTime()
+          : b.createdAt
+            ? new Date(b.createdAt).getTime()
+            : b.updated_at
+              ? new Date(b.updated_at).getTime()
+              : 0;
+        if (createB !== createA) return createB - createA;
+
+        return String(b.expenseNumber || b.expense_number || b.id || "").localeCompare(
+          String(a.expenseNumber || a.expense_number || a.id || ""),
+        );
+      });
   }, [searchQuery]);
 }
 
@@ -488,6 +564,14 @@ export function useOfflinePaymentMethodsWithBalance() {
       });
 
       expenses.forEach(e => {
+        if (
+          e.source_type === "stock_adjustment" ||
+          e.sourceType === "stock_adjustment" ||
+          String(e.category || "").trim().toLowerCase() === "stock adjustment" ||
+          String(e.id || "").startsWith("exp_adj_")
+        ) {
+          return;
+        }
         const eMethod = (e.paymentMethodId || e.payment_method_id);
         if (matchMethod(eMethod)) {
           const amount = parseFloat(e.amount) || 0;

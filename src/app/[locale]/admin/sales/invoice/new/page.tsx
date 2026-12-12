@@ -72,6 +72,7 @@ type Customer = {
 export interface POSProduct extends Product {
   quantity: number;
   quantityInput?: string;
+  stockOnHand?: number;
   quantityType?: "prime" | "damaged";
   discount?: number;
   discountType?: "value" | "percentage";
@@ -350,6 +351,7 @@ export default function NewInvoicePage() {
           ...product,
           quantity: 1,
           quantityInput: "1",
+          stockOnHand: Number(product.quantity ?? product.in_stock ?? 0),
           quantityType: "prime",
           sell_price: product.sell_price ?? 0,
           sellPriceInput: String(product.sell_price ?? 0),
@@ -382,6 +384,9 @@ export default function NewInvoicePage() {
             description: newProduct.description,
             unit_of_measurement: newProduct.unit_of_measurement || "",
             hadNoUomOriginally: hadNoUom,
+            ...(newProduct.quantity !== undefined || newProduct.in_stock !== undefined
+              ? { stockOnHand: Number(newProduct.quantity ?? newProduct.in_stock ?? 0) }
+              : {}),
             ...(isSameProduct ? {} : {
               sell_price: newProduct.sell_price ?? 0,
               sellPriceInput: String(newProduct.sell_price ?? 0)
@@ -602,7 +607,7 @@ export default function NewInvoicePage() {
     chargesTotal,
   );
 
-  const handleSaveOrder = () => {
+  const handleSaveOrder = async () => {
     if (!selectedCustomer || selectedProducts.length === 0) {
       setSaveError(t("selectPartyAndItemsError"));
       setShowSaveErrorDialog(true);
@@ -627,26 +632,54 @@ export default function NewInvoicePage() {
       return;
     }
 
-    // Check for products exceeding available stock (only for goods type)
+    // Check current inventory before saving; POSProduct.quantity is the sale quantity.
     const items: { name: string; requested: number; inStock: number }[] = [];
-    for (const selected of selectedProducts) {
-      const product = selected;
-      const isGoods =
-        !product?.type || product.type === "goods" || product.type === "good";
-      if (!isGoods) continue;
+    setIsCreatingOrder(true);
+    try {
+      const oldOrder = editOrderId ? await db.orders.get(editOrderId) : undefined;
+      const oldOrderItems = Array.isArray(oldOrder?.items) ? oldOrder.items : [];
 
-      const isDamaged = selected.quantityType === "damaged";
-      const availableStock = isDamaged
-        ? ((product?.damaged_quantity ?? 0) as number)
-        : ((product?.quantity ?? product?.in_stock ?? 0) as number);
-      const requestedQty = selected.quantity ?? 1;
-      if (requestedQty > availableStock) {
-        items.push({
-          name: selected.name,
-          requested: requestedQty,
-          inStock: availableStock,
-        });
+      for (const selected of selectedProducts) {
+        const isGoods =
+          !selected.type || selected.type === "goods" || selected.type === "good";
+        if (!isGoods) continue;
+
+        const productId = String(selected.id);
+        let inventory = await db.products.get(productId);
+        if (!inventory) {
+          inventory = await db.products.where("_id").equals(productId).first();
+        }
+
+        const isDamaged = selected.quantityType === "damaged";
+        const previousQuantity = oldOrderItems.reduce((sum: number, item: any) => {
+          const itemProductId = String(item.product_id ?? item.id ?? "");
+          const itemQuantityType = item.quantityType || "prime";
+          return itemProductId === productId && itemQuantityType === (selected.quantityType || "prime")
+            ? sum + (Number(item.quantity) || 0)
+            : sum;
+        }, 0);
+        const stockOnHand = Number(
+          isDamaged
+            ? inventory?.damaged_quantity ?? selected.damaged_quantity ?? 0
+            : inventory?.quantity ?? inventory?.in_stock ?? selected.stockOnHand ?? selected.in_stock ?? 0,
+        );
+        const availableStock = stockOnHand + previousQuantity;
+        const requestedQty = Number(selected.quantity ?? 1);
+        if (requestedQty > availableStock) {
+          items.push({
+            name: selected.name,
+            requested: requestedQty,
+            inStock: availableStock,
+          });
+        }
       }
+    } catch (error) {
+      console.error("Failed to check inventory before saving invoice:", error);
+      setSaveError(t("stockCheckFailed"));
+      setShowSaveErrorDialog(true);
+      return;
+    } finally {
+      setIsCreatingOrder(false);
     }
 
     if (items.length > 0) {
