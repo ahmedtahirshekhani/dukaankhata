@@ -1681,6 +1681,7 @@
     "inStock": "in stock",
     "overstockWarningProceed": "Do you want to proceed? Stock will be allowed to go negative.",
     "overstockProceed": "Proceed",
+    "stockCheckFailed": "Unable to check current stock. Please try again.",
     "edit_quotation": "Edit Quotation",
     "create_quotation": "Create Quotation",
     "party_details": "Party Details",

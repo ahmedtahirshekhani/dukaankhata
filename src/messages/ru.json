@@ -1677,6 +1677,7 @@
     "inStock": "stock mein",
     "overstockWarningProceed": "Kya aap aage barhna chahte hain? Stock negative hone ki ijazat di jayegi.",
     "overstockProceed": "Proceed",
+    "stockCheckFailed": "Maujooda stock check nahi ho saka. Meherbani karke dobara koshish karein.",
     "edit_quotation": "Edit Quotation",
     "create_quotation": "Create Quotation",
     "party_details": "Party Details",
