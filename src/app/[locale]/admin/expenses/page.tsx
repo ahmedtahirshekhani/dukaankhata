@@ -2,21 +2,24 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
-import { useOfflineExpenses } from "@/lib/hooks/useOfflineData";
+import { toast } from "sonner";
+import {
+  useOfflineExpenses,
+  useOfflinePaymentMethodsWithBalance,
+} from "@/lib/hooks/useOfflineData";
 import { db } from "@/lib/db/offline-db";
 import { SyncEngine } from "@/lib/sync/sync-engine";
 import { usePermissions } from "@/hooks/use-permissions";
 import {
   PlusCircle,
-  Trash2,
   Edit,
   Eye,
   FilterIcon,
   Calendar,
-  Tag,
   Receipt,
   FileText,
   Loader2,
+  CreditCard,
 } from "lucide-react";
 import {
   DropdownMenu,
@@ -36,10 +39,11 @@ import { ConfirmDialog } from "@/components/dialogs/confirm-dialog";
 import { DataTable, type ColumnDef } from "@/components/ui/data-table";
 import { TableRowActions } from "@/components/ui/table-row-actions";
 import { DatePicker } from "@/components/ui/date-picker";
-import { formatReadableDate, getTodayHTMLDate, safeDate, toHTMLDateString, toSafeISOString } from "@/lib/date-utils";
+import { formatReadableDate, getTodayHTMLDate, parseSafeDate, toHTMLDateString, toSafeISOString } from "@/lib/date-utils";
 import { PageHeader } from "@/components/layout/page-header";
 import { ExpenseCategorySelector, DEFAULT_EXPENSE_CATEGORIES } from "@/components/selectors/expense-category-selector";
-import { formatCurrency, formatNumber } from "@/lib/utils";
+import { PaymentMethodDropdown } from "@/components/dropdown/payment-method-dropdown";
+import { cn, formatCurrency, formatNumber } from "@/lib/utils";
 import {
   Dialog,
   DialogContent,
@@ -57,8 +61,24 @@ type ExpenseRow = {
   qty: number;
   rate: number;
   amount: number;
+  paymentMethodId?: string;
+  paymentMethodName?: string;
+  sourceType?: string;
+  source_type?: string;
+  isStockAdjustment?: boolean;
   created_at?: string;
 };
+
+function isStockAdjustmentExpense(exp: ExpenseRow | null | undefined): boolean {
+  if (!exp) return false;
+  return Boolean(
+    exp.isStockAdjustment ||
+    exp.sourceType === "stock_adjustment" ||
+    exp.source_type === "stock_adjustment" ||
+    String(exp.category || "").trim().toLowerCase() === "stock adjustment" ||
+    String(exp.id || "").startsWith("exp_adj_")
+  );
+}
 
 function generateExpenseNumber() {
   const timestamp = Date.now();
@@ -85,11 +105,53 @@ export default function ExpensesPage() {
 
   const [searchQuery, setSearchQuery] = useState("");
   const [filterCategory, setFilterCategory] = useState("all");
+  const [filterPaymentMethod, setFilterPaymentMethod] = useState("all");
   const offlineExpenses = useOfflineExpenses(searchQuery);
+  const rawOfflinePaymentMethods = useOfflinePaymentMethodsWithBalance();
   const isLoading = offlineExpenses === undefined;
-  const [expenses, setExpenses] = useState<ExpenseRow[]>([]);
   const [isSaving, setIsSaving] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+
+  const paymentMethods = useMemo(() => {
+    const list = (rawOfflinePaymentMethods || [])
+      .map((item: any) => ({
+        id: String(item.id || item._id || ""),
+        name: String(item.bankName || item.name || item.bank_name || ""),
+        bankDetails: item.bankDetails || item.bank_details,
+        currentBalance:
+          typeof item.currentBalance === "number" ? item.currentBalance : 0,
+        is_default: Boolean(item.is_default),
+      }))
+      .filter((item) => item.id && item.name);
+
+    const hasCash = list.some(
+      (m) =>
+        m.id.toLowerCase() === "cash" ||
+        m.name.toLowerCase().includes("cash") ||
+        m.is_default,
+    );
+    if (!hasCash) {
+      list.unshift({
+        id: "cash",
+        name: "Cash in Hand",
+        bankDetails: undefined,
+        currentBalance: 0,
+        is_default: true,
+      });
+    }
+    return list;
+  }, [rawOfflinePaymentMethods]);
+
+  const defaultCashMethod = useMemo(() => {
+    return (
+      paymentMethods.find(
+        (m) =>
+          m.is_default ||
+          m.id.toLowerCase() === "cash" ||
+          m.name.toLowerCase().includes("cash"),
+      ) || paymentMethods[0]
+    );
+  }, [paymentMethods]);
 
   // Dynamic user categories
   const [customCategories, setCustomCategories] = useState<string[]>([]);
@@ -122,10 +184,10 @@ export default function ExpensesPage() {
   const [formItemName, setFormItemName] = useState("");
   const [formQty, setFormQty] = useState("1");
   const [formRate, setFormRate] = useState("");
+  const [formPaymentMethodId, setFormPaymentMethodId] = useState("");
 
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
-  const [totalCount, setTotalCount] = useState(0);
   const [errorDialog, setErrorDialog] = useState<{
     open: boolean;
     message: string;
@@ -139,38 +201,98 @@ export default function ExpensesPage() {
     return Number((q * r).toFixed(2));
   }, [formQty, formRate]);
 
-  const fetchExpensesData = useCallback(async () => {
+  const selectedMethodBalance = useMemo(() => {
+    if (!formPaymentMethodId) return null;
+    const isTargetCash =
+      formPaymentMethodId.toLowerCase() === "cash" ||
+      (defaultCashMethod && formPaymentMethodId === defaultCashMethod.id);
+
+    const found =
+      paymentMethods.find((p) => p.id === formPaymentMethodId) ||
+      (isTargetCash ? defaultCashMethod : undefined);
+
+    let bal = found ? Number(found.currentBalance) || 0 : 0;
+
+    if (editingExpense && !isStockAdjustmentExpense(editingExpense)) {
+      const prevPmId = String(editingExpense.paymentMethodId || "cash");
+      const isPrevCash =
+        prevPmId.toLowerCase() === "cash" ||
+        (defaultCashMethod && prevPmId === defaultCashMethod.id);
+      if (prevPmId === formPaymentMethodId || (isTargetCash && isPrevCash)) {
+        bal += Number(editingExpense.amount) || 0;
+      }
+    }
+    return Math.round(bal * 100) / 100;
+  }, [formPaymentMethodId, paymentMethods, defaultCashMethod, editingExpense]);
+
+  const defaultCashId = defaultCashMethod?.id || "cash";
+
+  const { expenses, totalCount } = useMemo(() => {
     let filtered = offlineExpenses ? [...offlineExpenses] : [];
     if (filterCategory !== "all") {
       filtered = filtered.filter(
         (expense) => expense.category === filterCategory,
       );
     }
+    if (filterPaymentMethod !== "all") {
+      const isFilterCash =
+        filterPaymentMethod.toLowerCase() === "cash" ||
+        filterPaymentMethod === defaultCashId;
+      filtered = filtered.filter((expense) => {
+        if (isStockAdjustmentExpense(expense)) return false;
+        const pmId = String(expense.paymentMethodId || "cash");
+        if (pmId === filterPaymentMethod) return true;
+        if (
+          isFilterCash &&
+          (pmId.toLowerCase() === "cash" || pmId === defaultCashId)
+        ) {
+          return true;
+        }
+        return false;
+      });
+    }
 
-    filtered.sort((a, b) => {
-      const timeA = safeDate(a.date).getTime();
-      const timeB = safeDate(b.date).getTime();
-      if (timeB !== timeA) {
-        return timeB - timeA;
-      }
-      const createdA = a.created_at ? new Date(a.created_at).getTime() : 0;
-      const createdB = b.created_at ? new Date(b.created_at).getTime() : 0;
-      if (createdB !== createdA) {
-        return createdB - createdA;
-      }
-      return String(b.id || "").localeCompare(String(a.id || ""));
+    filtered.sort((a: any, b: any) => {
+      const getExpenseDayTime = (item: any): number => {
+        const raw = item.raw_date || item.date || item.created_at || item.createdAt;
+        if (raw) {
+          const htmlDay = toHTMLDateString(raw);
+          if (htmlDay) return parseSafeDate(htmlDay).getTime();
+        }
+        return 0;
+      };
+
+      const timeA = getExpenseDayTime(a);
+      const timeB = getExpenseDayTime(b);
+      if (timeA !== timeB) return timeB - timeA;
+
+      const createA = a.created_at
+        ? new Date(a.created_at).getTime()
+        : a.createdAt
+          ? new Date(a.createdAt).getTime()
+          : a.updated_at
+            ? new Date(a.updated_at).getTime()
+            : 0;
+      const createB = b.created_at
+        ? new Date(b.created_at).getTime()
+        : b.createdAt
+          ? new Date(b.createdAt).getTime()
+          : b.updated_at
+            ? new Date(b.updated_at).getTime()
+            : 0;
+      if (createB !== createA) return createB - createA;
+
+      return String(b.expenseNumber || b.expense_number || b.id || "").localeCompare(
+        String(a.expenseNumber || a.expense_number || a.id || ""),
+      );
     });
 
-    setTotalCount(filtered.length);
-
     const startIndex = (page - 1) * pageSize;
-    const paginated = filtered.slice(startIndex, startIndex + pageSize);
-    setExpenses(paginated);
-  }, [offlineExpenses, page, pageSize, filterCategory]);
-
-  useEffect(() => {
-    fetchExpensesData();
-  }, [fetchExpensesData]);
+    return {
+      expenses: filtered.slice(startIndex, startIndex + pageSize),
+      totalCount: filtered.length,
+    };
+  }, [offlineExpenses, page, pageSize, filterCategory, filterPaymentMethod, defaultCashId]);
 
   const openAddModal = () => {
     setEditingExpense(null);
@@ -180,10 +302,15 @@ export default function ExpensesPage() {
     setFormItemName("");
     setFormQty("1");
     setFormRate("");
+    setFormPaymentMethodId(defaultCashMethod?.id || "cash");
     setShowFormModal(true);
   };
 
   const openEditModal = (expense: ExpenseRow) => {
+    if (isStockAdjustmentExpense(expense)) {
+      toast.error(t("cannotEditStockAdjustment"));
+      return;
+    }
     setEditingExpense(expense);
     setFormExpenseNumber(expense.expenseNumber || "");
     setFormDate(toHTMLDateString(expense.date) || getTodayHTMLDate());
@@ -191,6 +318,11 @@ export default function ExpensesPage() {
     setFormItemName(expense.itemName || "");
     setFormQty((expense.qty || 1).toString());
     setFormRate((expense.rate || 0).toString());
+    const rawPmId = String(expense.paymentMethodId || "");
+    const matchedMethod =
+      paymentMethods.find((m) => m.id === rawPmId) ||
+      (rawPmId.toLowerCase() === "cash" || !rawPmId ? defaultCashMethod : undefined);
+    setFormPaymentMethodId(matchedMethod?.id || rawPmId || defaultCashMethod?.id || "cash");
     setShowFormModal(true);
   };
 
@@ -227,20 +359,66 @@ export default function ExpensesPage() {
       return;
     }
 
+    if (!formPaymentMethodId) {
+      setErrorDialog({
+        open: true,
+        title: t("validationError"),
+        message: t("paymentMethodRequired"),
+      });
+      return;
+    }
+
+    const finalAmount = Number((qty * rate).toFixed(2));
+    if (selectedMethodBalance !== null && finalAmount > selectedMethodBalance) {
+      setErrorDialog({
+        open: true,
+        title: t("validationError"),
+        message: t("insufficientBalance", {
+          available: selectedMethodBalance.toLocaleString("en-PK", {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+          }),
+          required: finalAmount.toLocaleString("en-PK", {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+          }),
+        }),
+      });
+      return;
+    }
+
+    const selectedPm = paymentMethods.find((p) => p.id === formPaymentMethodId);
+    const resolvedPmName =
+      selectedPm?.name ||
+      (formPaymentMethodId.toLowerCase() === "cheque" ? "Cheque" : "Cash in Hand");
+
     setIsSaving(true);
     try {
       if (editingExpense) {
+        if (isStockAdjustmentExpense(editingExpense)) {
+          toast.error(t("cannotEditStockAdjustment"));
+          setShowFormModal(false);
+          setEditingExpense(null);
+          return;
+        }
         // Edit Mode
         const safeDateISO = toSafeISOString(formDate);
         const updatedExpense = {
           ...editingExpense,
           expenseNumber: formExpenseNumber.trim(),
+          expense_number: formExpenseNumber.trim(),
           date: safeDateISO,
           category: formCategory.trim(),
           itemName: formItemName.trim(),
+          item_name: formItemName.trim(),
           qty,
           rate,
-          amount: Number((qty * rate).toFixed(2)),
+          amount: finalAmount,
+          paymentMethodId: formPaymentMethodId,
+          payment_method_id: formPaymentMethodId,
+          paymentMethodName: resolvedPmName,
+          payment_method_name: resolvedPmName,
+          updated_at: new Date().toISOString(),
         };
 
         await db.expenses.put(updatedExpense);
@@ -256,6 +434,10 @@ export default function ExpensesPage() {
             itemName: updatedExpense.itemName,
             qty: updatedExpense.qty,
             rate: updatedExpense.rate,
+            paymentMethodId: formPaymentMethodId,
+            payment_method_id: formPaymentMethodId,
+            paymentMethodName: resolvedPmName,
+            payment_method_name: resolvedPmName,
           },
         );
 
@@ -276,26 +458,42 @@ export default function ExpensesPage() {
           rate,
           category: formCategory.trim(),
           itemName: formItemName.trim(),
-          amount: Number((qty * rate).toFixed(2)),
+          amount: finalAmount,
+          paymentMethodId: formPaymentMethodId,
+          payment_method_id: formPaymentMethodId,
+          paymentMethodName: resolvedPmName,
+          payment_method_name: resolvedPmName,
         };
 
         const safeDateISO = toSafeISOString(formDate);
         const payload = {
           expenseNumber: formExpenseNumber.trim(),
           date: safeDateISO,
+          paymentMethodId: formPaymentMethodId,
+          payment_method_id: formPaymentMethodId,
+          paymentMethodName: resolvedPmName,
+          payment_method_name: resolvedPmName,
           items: [payloadItem],
         };
 
+        const nowIso = new Date().toISOString();
         const expenseDoc = {
           id: payloadItem.id,
           expenseNumber: payload.expenseNumber,
+          expense_number: payload.expenseNumber,
           date: safeDateISO,
           category: payloadItem.category,
           itemName: payloadItem.itemName,
+          item_name: payloadItem.itemName,
           qty: payloadItem.qty,
           rate: payloadItem.rate,
           amount: payloadItem.amount,
-          created_at: new Date().toISOString(),
+          paymentMethodId: formPaymentMethodId,
+          payment_method_id: formPaymentMethodId,
+          paymentMethodName: resolvedPmName,
+          payment_method_name: resolvedPmName,
+          created_at: nowIso,
+          updated_at: nowIso,
         };
 
         await db.expenses.put(expenseDoc);
@@ -328,6 +526,10 @@ export default function ExpensesPage() {
   };
 
   const requestDeleteExpense = (expense: ExpenseRow) => {
+    if (isStockAdjustmentExpense(expense)) {
+      toast.error(t("cannotDeleteStockAdjustment"));
+      return;
+    }
     setExpenseToDelete(expense);
     setShowDeleteDialog(true);
   };
@@ -395,6 +597,24 @@ export default function ExpensesPage() {
       ),
     },
     {
+      id: "paymentMethod",
+      header: <span className="text-black dark:text-white font-semibold">{t("paymentMethod") || "Payment Method"}</span>,
+      cell: (row) => {
+        if (isStockAdjustmentExpense(row)) {
+          return (
+            <Badge variant="outline" className="font-medium text-[11px] text-amber-700 dark:text-amber-300 border-amber-500/30 bg-amber-500/10">
+              {t("nonCash") || "Non-Cash"}
+            </Badge>
+          );
+        }
+        return (
+          <Badge variant="outline" className="font-medium text-xs text-black dark:text-white border-zinc-300 dark:border-zinc-700 bg-background">
+            {row.paymentMethodName || "Cash in Hand"}
+          </Badge>
+        );
+      },
+    },
+    {
       id: "itemName",
       header: <span className="text-black dark:text-white font-semibold">{t("itemName") || "Item Name"}</span>,
       cell: (row) => (
@@ -456,63 +676,100 @@ export default function ExpensesPage() {
         );
       },
     },
-  ], [t, tCommon, can]);
+  ], [t, tCommon, can, paymentMethods, defaultCashMethod]);
 
-  // Toolbar action with category filter dropdown
-  const toolbarActions = useMemo(() => (
-    <div className="flex items-center gap-2">
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button
-            variant="outline"
-            size="sm"
-            className="gap-1.5 h-10 px-3 text-xs shrink-0"
+  // Toolbar action with category & payment method filter dropdown
+  const toolbarActions = useMemo(() => {
+    const activeCount =
+      (filterCategory !== "all" ? 1 : 0) +
+      (filterPaymentMethod !== "all" ? 1 : 0);
+
+    return (
+      <div className="flex items-center gap-2">
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              variant="outline"
+              size="sm"
+              className="gap-1.5 h-10 px-3 text-xs shrink-0"
+            >
+              <FilterIcon className="h-3.5 w-3.5 text-muted-foreground" />
+              <span>
+                {activeCount === 0
+                  ? tCommon("filter") || "Filter"
+                  : `${tCommon("filter") || "Filter"} (${activeCount})`}
+              </span>
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent
+            align="end"
+            className="w-60 max-h-96 overflow-y-auto"
           >
-            <FilterIcon className="h-3.5 w-3.5 text-muted-foreground" />
-            <span>
-              {filterCategory === "all"
-                ? tCommon("filter") || "Filter"
-                : filterCategory}
-            </span>
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent
-          align="end"
-          className="w-56 max-h-80 overflow-y-auto"
-        >
-          <DropdownMenuLabel>
-            {t("filterByCategory") || "Filter by Category"}
-          </DropdownMenuLabel>
-          <DropdownMenuSeparator />
-          <DropdownMenuCheckboxItem
-            checked={filterCategory === "all"}
-            onCheckedChange={(checked) => {
-              if (checked) {
-                setFilterCategory("all");
-                setPage(1);
-              }
-            }}
-          >
-            {tCommon("all", { defaultValue: "All" })}
-          </DropdownMenuCheckboxItem>
-          {userCategories.map((cat) => (
+            <DropdownMenuLabel>
+              {t("filterByCategory") || "Filter by Category"}
+            </DropdownMenuLabel>
+            <DropdownMenuSeparator />
             <DropdownMenuCheckboxItem
-              key={cat}
-              checked={filterCategory === cat}
+              checked={filterCategory === "all"}
               onCheckedChange={(checked) => {
                 if (checked) {
-                  setFilterCategory(cat);
+                  setFilterCategory("all");
                   setPage(1);
                 }
               }}
             >
-              {cat}
+              {tCommon("all", { defaultValue: "All" })}
             </DropdownMenuCheckboxItem>
-          ))}
-        </DropdownMenuContent>
-      </DropdownMenu>
-    </div>
-  ), [filterCategory, userCategories, t, tCommon]);
+            {userCategories.map((cat) => (
+              <DropdownMenuCheckboxItem
+                key={cat}
+                checked={filterCategory === cat}
+                onCheckedChange={(checked) => {
+                  if (checked) {
+                    setFilterCategory(cat);
+                    setPage(1);
+                  }
+                }}
+              >
+                {cat}
+              </DropdownMenuCheckboxItem>
+            ))}
+
+            <DropdownMenuSeparator />
+            <DropdownMenuLabel>
+              {t("filterByPaymentMethod") || "Filter by Payment Method"}
+            </DropdownMenuLabel>
+            <DropdownMenuSeparator />
+            <DropdownMenuCheckboxItem
+              checked={filterPaymentMethod === "all"}
+              onCheckedChange={(checked) => {
+                if (checked) {
+                  setFilterPaymentMethod("all");
+                  setPage(1);
+                }
+              }}
+            >
+              {t("allPaymentMethods") || "All Payment Methods"}
+            </DropdownMenuCheckboxItem>
+            {paymentMethods.map((pm) => (
+              <DropdownMenuCheckboxItem
+                key={pm.id}
+                checked={filterPaymentMethod === pm.id}
+                onCheckedChange={(checked) => {
+                  if (checked) {
+                    setFilterPaymentMethod(pm.id);
+                    setPage(1);
+                  }
+                }}
+              >
+                {pm.name}
+              </DropdownMenuCheckboxItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+    );
+  }, [filterCategory, filterPaymentMethod, userCategories, paymentMethods, t, tCommon]);
 
   return (
     <div className="flex-1 space-y-4 w-full mx-auto animate-in fade-in duration-300">
@@ -648,6 +905,43 @@ export default function ExpensesPage() {
               </div>
             </div>
 
+            {/* Row 2b: Payment Method */}
+            <div className="space-y-1.5">
+              <Label className="text-xs font-medium text-foreground flex items-center gap-1">
+                <CreditCard className="w-3.5 h-3.5 text-muted-foreground" />
+                <span>{t("paymentMethod") || "Payment Method"}</span>
+              </Label>
+              <PaymentMethodDropdown
+                value={formPaymentMethodId}
+                onValueChange={(id) => setFormPaymentMethodId(id)}
+                placeholder={t("selectPaymentMethod") || "Select payment method"}
+                enableSearch={true}
+                searchPlaceholder={tCommon("searchPaymentMethods") || "Search payment methods..."}
+                addButtonPosition="bottom"
+              />
+              {selectedMethodBalance !== null && (
+                <div className="text-xs flex items-center justify-between pt-1 px-1">
+                  <span className="text-muted-foreground">
+                    {t("availableBalance") || "Available Balance"}:
+                  </span>
+                  <span
+                    className={cn(
+                      "font-mono font-bold",
+                      selectedMethodBalance >= calculatedAmount
+                        ? "text-emerald-600 dark:text-emerald-400"
+                        : "text-rose-600 dark:text-rose-400",
+                    )}
+                  >
+                    Rs.{" "}
+                    {selectedMethodBalance.toLocaleString("en-PK", {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}
+                  </span>
+                </div>
+              )}
+            </div>
+
             {/* Row 3: Qty, Rate, and Amount */}
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-4 p-3.5 sm:p-4 rounded-lg bg-muted/20 border">
               <div className="space-y-1.5 col-span-1">
@@ -766,7 +1060,7 @@ export default function ExpensesPage() {
                   </h4>
                 </div>
 
-                <div className="grid grid-cols-2 gap-3 pt-3 border-t border-border/60 text-xs">
+                <div className="grid grid-cols-3 gap-3 pt-3 border-t border-border/60 text-xs">
                   <div>
                     <span className="text-muted-foreground">{t("qty")}:</span>
                     <p className="font-semibold text-foreground mt-0.5">
@@ -777,6 +1071,14 @@ export default function ExpensesPage() {
                     <span className="text-muted-foreground">{t("rate")}:</span>
                     <p className="font-semibold text-foreground mt-0.5">
                       {formatCurrency(viewingExpense.rate)}
+                    </p>
+                  </div>
+                  <div>
+                    <span className="text-muted-foreground">{t("paymentMethod")}:</span>
+                    <p className="font-semibold text-foreground mt-0.5 truncate">
+                      {isStockAdjustmentExpense(viewingExpense)
+                        ? t("nonCash") || "Non-Cash"
+                        : viewingExpense.paymentMethodName || "Cash in Hand"}
                     </p>
                   </div>
                 </div>
@@ -921,6 +1223,20 @@ function ExpenseCard({
             <span className="text-black dark:text-white font-medium">{t("qty")}: </span>
             <span className="font-semibold text-black dark:text-white">{formatNumber(expense.qty)}</span>
           </span>
+        </div>
+
+        {/* Row 2b: Payment Method */}
+        <div className="flex justify-between items-center text-xs">
+          <span className="text-muted-foreground">{t("paymentMethod")}:</span>
+          {isStockAdjustmentExpense(expense) ? (
+            <Badge variant="outline" className="text-[10px] font-medium text-amber-700 dark:text-amber-300 border-amber-500/30 bg-amber-500/10">
+              {t("nonCash") || "Non-Cash"}
+            </Badge>
+          ) : (
+            <span className="font-medium text-black dark:text-white">
+              {expense.paymentMethodName || "Cash in Hand"}
+            </span>
+          )}
         </div>
 
         {/* Row 3: Total Amount */}

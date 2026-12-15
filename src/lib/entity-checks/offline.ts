@@ -19,6 +19,7 @@ export interface EntityTransactionCheckResult {
     orders: number;
     purchaseBills: number;
     saleReturns: number;
+    purchaseReturns: number;
     partyTransactions: number;
     vendorTransactions: number;
     stockAdjustments: number;
@@ -42,6 +43,7 @@ export async function checkPartyHasTransactionsOffline(
     orders: 0,
     purchaseBills: 0,
     saleReturns: 0,
+    purchaseReturns: 0,
     partyTransactions: 0,
     vendorTransactions: 0,
     stockAdjustments: 0,
@@ -97,6 +99,21 @@ export async function checkPartyHasTransactionsOffline(
       .count();
   } catch (e) {
     console.warn("[checkPartyHasTransactionsOffline] Error checking sale returns:", e);
+  }
+
+  // 3b. Purchase Returns
+  try {
+    if (db.purchase_return_transactions) {
+      counts.purchaseReturns = await db.purchase_return_transactions
+        .filter((r: any) => {
+          if (isOfflineEntityDeleted(r)) return false;
+          const pId = String(r.partyId || r.party_id || "").trim();
+          return pId === pIdStr;
+        })
+        .count();
+    }
+  } catch (e) {
+    console.warn("[checkPartyHasTransactionsOffline] Error checking purchase returns:", e);
   }
 
   // 4. Party Transactions (Payment In / Payment Out)
@@ -177,6 +194,7 @@ export async function checkPartyHasTransactionsOffline(
   if (counts.orders > 0) details.push(`${counts.orders} Sales Invoice(s)`);
   if (counts.purchaseBills > 0) details.push(`${counts.purchaseBills} Purchase Bill(s)`);
   if (counts.saleReturns > 0) details.push(`${counts.saleReturns} Sale Return(s)`);
+  if (counts.purchaseReturns > 0) details.push(`${counts.purchaseReturns} Purchase Return(s)`);
   if (counts.partyTransactions > 0) details.push(`${counts.partyTransactions} Payment(s)`);
   if (counts.vendorTransactions > 0) details.push(`${counts.vendorTransactions} Vendor Transaction(s)`);
   if (counts.transactions > 0) details.push(`${counts.transactions} Transaction Record(s)`);
@@ -202,6 +220,7 @@ export async function checkProductHasTransactionsOffline(
     orders: 0,
     purchaseBills: 0,
     saleReturns: 0,
+    purchaseReturns: 0,
     partyTransactions: 0,
     vendorTransactions: 0,
     stockAdjustments: 0,
@@ -266,6 +285,24 @@ export async function checkProductHasTransactionsOffline(
       .count();
   } catch (e) {
     console.warn("[checkProductHasTransactionsOffline] Error checking sale returns:", e);
+  }
+
+  // 3b. Purchase Returns
+  try {
+    if (db.purchase_return_transactions) {
+      counts.purchaseReturns = await db.purchase_return_transactions
+        .filter((r: any) => {
+          if (isOfflineEntityDeleted(r)) return false;
+          if (!Array.isArray(r.items)) return false;
+          return r.items.some((item: any) => {
+            const id = String(item.productId || item.product_id || item.id || "").trim();
+            return id === prodIdStr;
+          });
+        })
+        .count();
+    }
+  } catch (e) {
+    console.warn("[checkProductHasTransactionsOffline] Error checking purchase returns:", e);
   }
 
   // 4. Stock Adjustments
@@ -333,6 +370,7 @@ export async function checkProductHasTransactionsOffline(
   if (counts.orders > 0) details.push(`${counts.orders} Sales Invoice(s)`);
   if (counts.purchaseBills > 0) details.push(`${counts.purchaseBills} Purchase Bill(s)`);
   if (counts.saleReturns > 0) details.push(`${counts.saleReturns} Sale Return(s)`);
+  if (counts.purchaseReturns > 0) details.push(`${counts.purchaseReturns} Purchase Return(s)`);
   if (counts.stockAdjustments > 0) details.push(`${counts.stockAdjustments} Stock Adjustment(s)`);
   if (counts.inventoryBatches > 0) details.push(`${counts.inventoryBatches} Inventory Batch(es)`);
   if (counts.quotations > 0) details.push(`${counts.quotations} Quotation(s)`);

@@ -333,6 +333,7 @@ export function ProductStockLedgerModal({
                               const isPurchase = m.type === "purchase";
                               const isSale = m.type === "sale";
                               const isReturn = m.type === "sale_return";
+                              const isPurchaseReturn = m.type === "purchase_return";
                               const isAdjustmentAdd = m.type === "adjustment_add";
                               const isAdjustmentReduce = m.type === "adjustment_reduce";
                               const isLastSub = subIdx === group.items.length - 1;
@@ -376,6 +377,11 @@ export function ProductStockLedgerModal({
                                         {isReturn && (
                                           <Badge className="bg-violet-500/15 text-violet-700 dark:text-violet-300 border-violet-500/30 text-[10px] font-semibold">
                                             {t("saleReturn")}
+                                          </Badge>
+                                        )}
+                                        {isPurchaseReturn && (
+                                          <Badge className="bg-orange-500/15 text-orange-700 dark:text-orange-300 border-orange-500/30 text-[10px] font-semibold">
+                                            Purchase Return
                                           </Badge>
                                         )}
                                         {isAdjustmentAdd && (

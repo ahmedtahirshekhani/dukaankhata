@@ -858,8 +858,9 @@ export async function reInwardBatchOnSaleReturnServer(options: {
 export async function resequenceProductFIFOBatchesServer(options: {
   userId: string;
   productId: string;
+  excludePurchaseReturnId?: string;
 }): Promise<{ success: boolean; resequencedBatchesCount: number; resequencedOrdersCount: number }> {
-  const { userId, productId } = options;
+  const { userId, productId, excludePurchaseReturnId } = options;
   if (!productId || !isValidObjectId(productId)) {
     return { success: false, resequencedBatchesCount: 0, resequencedOrdersCount: 0 };
   }
@@ -875,6 +876,7 @@ export async function resequenceProductFIFOBatchesServer(options: {
   const batchesCollection = await getCollection(COLLECTIONS.INVENTORY_BATCHES);
   const ordersCollection = await getCollection(COLLECTIONS.ORDERS);
   const stockAdjustmentsCollection = await getCollection(COLLECTIONS.STOCK_ADJUSTMENTS);
+  const purchaseReturnsCollection = await getCollection(COLLECTIONS.PURCHASE_RETURN_TRANSACTIONS);
   const productsCollection = await getCollection(COLLECTIONS.PRODUCTS);
 
   const product = await productsCollection.findOne({ _id: pId, user_id: uId });
@@ -902,7 +904,7 @@ export async function resequenceProductFIFOBatchesServer(options: {
     b.remaining_quantity = Number(b.initial_quantity) || 0;
   }
 
-  // 2. Fetch all outward candidate transactions (Sales and Stock Adjustments Reduce)
+  // 2. Fetch all outward candidate transactions (Sales, Stock Adjustments Reduce, and Purchase Returns)
   const orders = await ordersCollection
     .find({
       user_id: uId,
@@ -921,9 +923,21 @@ export async function resequenceProductFIFOBatchesServer(options: {
     })
     .toArray();
 
+  const purchaseReturns = await purchaseReturnsCollection
+    .find({
+      user_id: uId,
+      is_deleted: { $ne: true },
+      is_delete: { $nin: [1, true, "1"] },
+      $or: [
+        { "items.productId": { $in: [pId, productId] } },
+        { "items.product_id": { $in: [pId, productId] } },
+      ],
+    })
+    .toArray();
+
   // 3. Build a unified chronologically ordered list of outward events
   type OutwardEvent = {
-    type: "order" | "adjustment";
+    type: "order" | "adjustment" | "purchase_return";
     id: any;
     date: Date;
     createdAt: Date;
@@ -972,6 +986,29 @@ export async function resequenceProductFIFOBatchesServer(options: {
     }
   }
 
+  for (const pr of purchaseReturns) {
+    if (excludePurchaseReturnId && pr._id?.toString() === excludePurchaseReturnId) continue;
+    const prDate = new Date(pr.date || pr.return_date || pr.created_at || 0);
+    const prCreatedAt = new Date(pr.created_at || prDate);
+    (pr.items || []).forEach((it: any, idx: number) => {
+      const itProdId = it.productId?.toString() || it.product_id?.toString();
+      if (itProdId === productId || itProdId === pId.toString()) {
+        const qty = Number(it.quantity) || 0;
+        if (qty > 0) {
+          outwardEvents.push({
+            type: "purchase_return",
+            id: pr._id,
+            date: prDate,
+            createdAt: prCreatedAt,
+            quantity: qty,
+            doc: pr,
+            itemIndex: idx,
+          });
+        }
+      }
+    });
+  }
+
   // Sort chronologically (oldest sale/reduction first)
   outwardEvents.sort((a, b) => {
     const da = a.date.getTime();
@@ -982,6 +1019,7 @@ export async function resequenceProductFIFOBatchesServer(options: {
 
   const modifiedOrders = new Map<string, any>();
   const modifiedAdjustments = new Map<string, any>();
+  const modifiedPurchaseReturns = new Map<string, any>();
 
   // 4. Sequentially consume batches for each outward event
   for (const event of outwardEvents) {
@@ -1028,6 +1066,13 @@ export async function resequenceProductFIFOBatchesServer(options: {
       const adj = event.doc;
       adj.batch_splits = splits;
       modifiedAdjustments.set(adj._id.toString(), adj);
+    } else if (event.type === "purchase_return") {
+      const pr = event.doc;
+      const it = pr.items[event.itemIndex!];
+      if (it) {
+        it.batch_splits = splits;
+        modifiedPurchaseReturns.set(pr._id.toString(), pr);
+      }
     }
   }
 
@@ -1072,6 +1117,19 @@ export async function resequenceProductFIFOBatchesServer(options: {
     );
   }
 
+  // 7b. Commit modified purchase returns
+  for (const pr of Array.from(modifiedPurchaseReturns.values())) {
+    await purchaseReturnsCollection.updateOne(
+      { _id: pr._id },
+      {
+        $set: {
+          items: pr.items,
+          updated_at: new Date(),
+        },
+      }
+    );
+  }
+
   // 8. Update product's cost_price to the oldest unexhausted active batch (standard FIFO)
   const activeBatch = batches.find((b: any) => Number(b.remaining_quantity) > 0);
   if (activeBatch && Number(activeBatch.cost_price) > 0) {
@@ -1094,6 +1152,196 @@ export async function resequenceProductFIFOBatchesServer(options: {
     resequencedBatchesCount: batches.length,
     resequencedOrdersCount: modifiedOrders.size,
   };
+}
+
+/**
+ * Applies outward inventory & valuation impact for a Purchase Return (Debit Note) on the server.
+ * - Deducts physical stock for goods products.
+ * - Average (WAC): Recalculates moving average cost using return rate (safe non-negative fallback).
+ * - FIFO: Resequences chronological FIFO batches (consuming earliest active lots).
+ * - Static: Deducts quantity only; leaves cost_price unchanged.
+ */
+export async function applyPurchaseReturnOutwardServer(options: {
+  userId: string;
+  returnId: string;
+  items: Array<{
+    productId?: string | any;
+    product_id?: string | any;
+    quantity: number;
+    rate?: number;
+    cost_price?: number;
+    costPrice?: number;
+  }>;
+}): Promise<void> {
+  const { userId, items } = options;
+  if (!items || !Array.isArray(items) || items.length === 0) return;
+
+  const valuationMethod = await getValuationMethod(userId);
+  const productsCollection = await getCollection(COLLECTIONS.PRODUCTS);
+  const batchesCollection = await getCollection(COLLECTIONS.INVENTORY_BATCHES);
+  const uId = toObjectId(userId);
+
+  for (const item of items) {
+    const rawPid = item.productId || item.product_id;
+    if (!rawPid) continue;
+    const prodIdStr = rawPid.toString();
+    if (!isValidObjectId(prodIdStr)) continue;
+
+    const product = await productsCollection.findOne({
+      _id: toObjectId(prodIdStr),
+      user_id: uId,
+    });
+    if (!product || !isGoodsProduct(product)) continue;
+
+    const returnQty = Number(item.quantity) || 0;
+    if (returnQty <= 0) continue;
+
+    const currentQty = parseFloat(
+      product.quantity?.toString() || product.in_stock?.toString() || "0"
+    );
+    const currentCost = parseFloat(
+      product.cost_price?.toString() || product.purchase_price?.toString() || "0"
+    );
+    const returnRate =
+      Number(item.rate ?? item.cost_price ?? item.costPrice) || currentCost;
+    const newQty = roundToPrecision(currentQty - returnQty, 5);
+
+    const updateFields: any = {
+      quantity: newQty,
+      quantity_str: newQty.toString(),
+      in_stock: newQty,
+      updated_at: new Date(),
+    };
+
+    if (valuationMethod === "average") {
+      const remainingVal = currentQty * currentCost - returnQty * returnRate;
+      if (newQty > 0 && remainingVal > 0) {
+        const newAvgCost = roundToPrecision(remainingVal / newQty, 2);
+        updateFields.cost_price = newAvgCost;
+        updateFields.cost_price_str = newAvgCost.toString();
+        updateFields.purchase_price = newAvgCost;
+      } else if (newQty <= 0) {
+        // Keep last known cost price or active batch average; never reset to 0/negative
+        const activeBatches = await batchesCollection
+          .find({ user_id: uId, product_id: toObjectId(prodIdStr), status: "active" })
+          .toArray();
+        let totalVal = 0;
+        let totalQty = 0;
+        for (const b of activeBatches) {
+          const bQty = Number(b.remaining_quantity ?? b.initial_quantity) || 0;
+          totalVal += bQty * Number(b.cost_price || 0);
+          totalQty += bQty;
+        }
+        const safeCost = totalQty > 0 ? roundToPrecision(totalVal / totalQty, 2) : currentCost;
+        updateFields.cost_price = safeCost;
+        updateFields.cost_price_str = safeCost.toString();
+        updateFields.purchase_price = safeCost;
+      }
+    }
+
+    await productsCollection.updateOne(
+      { _id: toObjectId(prodIdStr), user_id: uId },
+      { $set: updateFields }
+    );
+
+    if (valuationMethod === "fifo") {
+      await resequenceProductFIFOBatchesServer({
+        userId,
+        productId: prodIdStr,
+      });
+    }
+  }
+}
+
+/**
+ * Reverses the outward inventory & valuation impact of a Purchase Return (on Edit or Delete).
+ * - Restores physical stock quantity (+returnQty).
+ * - Average (WAC): Restores moving average cost by adding returned qty back at its return rate.
+ * - FIFO: Resequences chronological FIFO batches excluding this purchase return.
+ * - Static: Restores quantity only.
+ */
+export async function reversePurchaseReturnOutwardServer(options: {
+  userId: string;
+  returnId: string;
+  items: Array<{
+    productId?: string | any;
+    product_id?: string | any;
+    quantity: number;
+    rate?: number;
+    cost_price?: number;
+    costPrice?: number;
+  }>;
+}): Promise<void> {
+  const { userId, returnId, items } = options;
+  if (!items || !Array.isArray(items) || items.length === 0) return;
+
+  const valuationMethod = await getValuationMethod(userId);
+  const productsCollection = await getCollection(COLLECTIONS.PRODUCTS);
+  const uId = toObjectId(userId);
+
+  for (const item of items) {
+    const rawPid = item.productId || item.product_id;
+    if (!rawPid) continue;
+    const prodIdStr = rawPid.toString();
+    if (!isValidObjectId(prodIdStr)) continue;
+
+    const product = await productsCollection.findOne({
+      _id: toObjectId(prodIdStr),
+      user_id: uId,
+    });
+    if (!product || !isGoodsProduct(product)) continue;
+
+    const returnQty = Number(item.quantity) || 0;
+    if (returnQty <= 0) continue;
+
+    const currentQty = parseFloat(
+      product.quantity?.toString() || product.in_stock?.toString() || "0"
+    );
+    const currentCost = parseFloat(
+      product.cost_price?.toString() || product.purchase_price?.toString() || "0"
+    );
+    const returnRate =
+      Number(item.rate ?? item.cost_price ?? item.costPrice) || currentCost;
+    const newQty = roundToPrecision(currentQty + returnQty, 5);
+
+    const updateFields: any = {
+      quantity: newQty,
+      quantity_str: newQty.toString(),
+      in_stock: newQty,
+      updated_at: new Date(),
+    };
+
+    if (valuationMethod === "average") {
+      if (currentQty > 0 && returnRate > 0) {
+        const restoredAvg = calculateMovingAverage(
+          currentQty,
+          currentCost,
+          returnQty,
+          returnRate
+        );
+        updateFields.cost_price = restoredAvg;
+        updateFields.cost_price_str = restoredAvg.toString();
+        updateFields.purchase_price = restoredAvg;
+      } else if (newQty > 0 && returnRate > 0) {
+        updateFields.cost_price = returnRate;
+        updateFields.cost_price_str = returnRate.toString();
+        updateFields.purchase_price = returnRate;
+      }
+    }
+
+    await productsCollection.updateOne(
+      { _id: toObjectId(prodIdStr), user_id: uId },
+      { $set: updateFields }
+    );
+
+    if (valuationMethod === "fifo") {
+      await resequenceProductFIFOBatchesServer({
+        userId,
+        productId: prodIdStr,
+        excludePurchaseReturnId: returnId,
+      });
+    }
+  }
 }
 
 export interface DynamicSaleValuation {

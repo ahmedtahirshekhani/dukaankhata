@@ -89,6 +89,22 @@ export async function GET(request: NextRequest) {
       })
       .toArray();
 
+    // 4b. Fetch Purchase Returns containing this product
+    const purchaseReturnsCollection = await getCollection(COLLECTIONS.PURCHASE_RETURN_TRANSACTIONS);
+    const purchaseReturns = await purchaseReturnsCollection
+      .find({
+        user_id: userId,
+        is_deleted: { $ne: true },
+        is_delete: { $nin: [1, true, "1"] },
+        $or: [
+          { "items.productId": productId },
+          { "items.product_id": productId },
+          { "items.productId": prodObjId },
+          { "items.product_id": prodObjId },
+        ],
+      })
+      .toArray();
+
     // 5. Fetch Stock Adjustments
     const stockAdjustmentsCollection = await getCollection(
       (COLLECTIONS as any).STOCK_ADJUSTMENTS || "stock_adjustments"
@@ -136,7 +152,7 @@ export async function GET(request: NextRequest) {
     interface RawMovement {
       id: string;
       date: Date;
-      type: "opening_stock" | "purchase" | "sale" | "sale_return" | "adjustment_add" | "adjustment_reduce";
+      type: "opening_stock" | "purchase" | "sale" | "sale_return" | "purchase_return" | "adjustment_add" | "adjustment_reduce";
       refNo: string;
       partyName: string;
       inwardQty: number;
@@ -371,6 +387,58 @@ export async function GET(request: NextRequest) {
       }
     }
 
+    // Map Purchase Returns (Outward)
+    for (const pr of purchaseReturns) {
+      const d = getExactTimestamp(pr.return_date || pr.date, pr.created_at);
+      const partyName = pr.party_name || pr.partyName || partyMap.get(pr.party_id?.toString() || pr.partyId?.toString()) || "Supplier";
+
+      const matchedItems = (pr.items || []).filter((it: any) =>
+        (it.productId || it.product_id)?.toString() === productId || (it.productId || it.product_id)?.toString() === prodObjId.toString()
+      );
+
+      for (const it of matchedItems) {
+        const qty = Number(it.quantity) || 0;
+        if (qty <= 0) continue;
+        const retRate = Number(it.rate ?? it.costPrice ?? it.cost_price ?? product.cost_price ?? product.purchase_price) || 0;
+        const splits = Array.isArray(it.batch_splits) && it.batch_splits.length > 0 ? it.batch_splits : null;
+
+        if (valuationMethod === "fifo" && splits && splits.length > 0) {
+          splits.forEach((split: any, sIdx: number) => {
+            const splitQty = Number(split.quantity) || 0;
+            const splitCost = Number(split.cost_price) || retRate;
+            rawMovements.push({
+              id: `pr-${pr._id}-${it.productId || it.product_id}-split-${sIdx}`,
+              date: d,
+              type: "purchase_return",
+              refNo: pr.return_number || pr.returnNumber || `DRN-${pr._id.toString().slice(-6)}`,
+              partyName,
+              inwardQty: 0,
+              outwardQty: splitQty,
+              unitRate: splitCost,
+              costPrice: splitCost,
+              totalAmount: Math.round(splitQty * splitCost * 100) / 100,
+              batchNumber: split.batch_number || undefined,
+              batchSplits: [split],
+            });
+          });
+        } else {
+          rawMovements.push({
+            id: `pr-${pr._id}-${it.productId || it.product_id}`,
+            date: d,
+            type: "purchase_return",
+            refNo: pr.return_number || pr.returnNumber || `DRN-${pr._id.toString().slice(-6)}`,
+            partyName,
+            inwardQty: 0,
+            outwardQty: qty,
+            unitRate: retRate,
+            costPrice: retRate,
+            totalAmount: Math.round(qty * retRate * 100) / 100,
+            batchSplits: splits || [],
+          });
+        }
+      }
+    }
+
     // Map Stock Adjustments
     for (const adj of stockAdjustments) {
       const d = getExactTimestamp(adj.date || adj.adjustment_date, adj.created_at);
@@ -490,7 +558,8 @@ export async function GET(request: NextRequest) {
         adjustment_add: 2,
         sale_return: 3,
         sale: 4,
-        adjustment_reduce: 5,
+        purchase_return: 5,
+        adjustment_reduce: 6,
       };
 
       otherMoves.sort((a, b) => {
@@ -562,6 +631,14 @@ export async function GET(request: NextRequest) {
             ? Math.max(0, roundToPrecision(runningValuation - cogs, 2))
             : roundToPrecision(runningBalance * effectiveRate, 2);
           impactFormula = `Adj (-): Reduced ${m.outwardQty} units @ ${effectiveRate} (COGS: ${cogs})`;
+        } else if (m.type === "purchase_return") {
+          runningBalance = roundToPrecision(runningBalance - m.outwardQty, 3);
+          effectiveRate = m.costPrice > 0 ? m.costPrice : lastKnownCost;
+          cogs = roundToPrecision(m.outwardQty * effectiveRate, 2);
+          runningValuation = runningBalance > 0
+            ? Math.max(0, roundToPrecision(runningValuation - cogs, 2))
+            : roundToPrecision(runningBalance * effectiveRate, 2);
+          impactFormula = `Purchase Return: Returned ${m.outwardQty} units @ ${effectiveRate}`;
         }
 
         return {
@@ -643,6 +720,19 @@ export async function GET(request: NextRequest) {
           effectiveWac = runningWac;
           runningBalance = Math.round((runningBalance - outQty) * 1000) / 1000;
           wacFormula = `Adj (-): ${outQty} units reduced (WAC maintained @ ${runningWac})`;
+        } else if (m.type === "purchase_return") {
+          const outQty = m.outwardQty;
+          const retRate = m.unitRate > 0 ? m.unitRate : runningWac;
+          const newBal = Math.round((runningBalance - outQty) * 1000) / 1000;
+          const remVal = prevBal * prevWac - outQty * retRate;
+          if (newBal > 0 && remVal > 0) {
+            effectiveWac = roundToPrecision(remVal / newBal, 2);
+            runningWac = effectiveWac;
+          } else {
+            effectiveWac = runningWac;
+          }
+          runningBalance = newBal;
+          wacFormula = `Purchase Return: ${outQty} units @ ${retRate} -> WAC: ${effectiveWac}`;
         }
 
         // Zoho Books rule: Asset value = runningBalance * effectiveWac (negative when stock is negative)

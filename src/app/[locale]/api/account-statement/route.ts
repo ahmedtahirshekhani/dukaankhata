@@ -123,6 +123,7 @@ export async function GET(request: NextRequest) {
     const paymentsCollection = await getCollection(COLLECTIONS.CUSTOMER_TRANSACTIONS);
     const purchaseBillsCollection = await getCollection(COLLECTIONS.PURCHASE_BILLS);
     const saleReturnsCollection = await getCollection(COLLECTIONS.SALE_RETURN_TRANSACTIONS);
+    const purchaseReturnsCollection = await getCollection(COLLECTIONS.PURCHASE_RETURN_TRANSACTIONS);
     const paymentMethodsCollection = await getCollection(COLLECTIONS.PAYMENT_METHODS);
     const ledgerCollection = await getCollection<LedgerEntryDoc>(COLLECTIONS.PARTY_LEDGER_ENTRIES);
 
@@ -163,6 +164,7 @@ export async function GET(request: NextRequest) {
       orderDocs,
       paymentDocs,
       saleReturnDocs,
+      purchaseReturnDocs,
       purchaseBillDocs,
       manualAdjustmentDocs,
     ] = await Promise.all([
@@ -206,6 +208,13 @@ export async function GET(request: NextRequest) {
           ...notDeletedFilter,
         })
         .toArray(),
+      purchaseReturnsCollection
+        .find({
+          user_id: userId,
+          ...vendorMatchFilter,
+          ...notDeletedFilter,
+        })
+        .toArray(),
       purchaseBillsCollection
         .find({
           user_id: userId,
@@ -245,6 +254,7 @@ export async function GET(request: NextRequest) {
       orderId: string | null;
       dateTime: string;
       docDate: Date;
+      createdAt: Date;
     };
 
     const allTransactions: UnifiedTxn[] = [];
@@ -289,6 +299,7 @@ export async function GET(request: NextRequest) {
         orderId: invoiceNo,
         dateTime: asISO(docDate),
         docDate,
+        createdAt: parseDocDate(order.created_at) || docDate,
       });
     }
 
@@ -329,6 +340,7 @@ export async function GET(request: NextRequest) {
         orderId: returnNo,
         dateTime: asISO(docDate),
         docDate,
+        createdAt: parseDocDate(sr.created_at) || docDate,
       });
     }
 
@@ -375,6 +387,49 @@ export async function GET(request: NextRequest) {
         orderId: billNo,
         dateTime: asISO(docDate),
         docDate,
+        createdAt: parseDocDate(bill.created_at) || docDate,
+      });
+    }
+
+    // 3b. Process Purchase Returns (Debit Notes)
+    for (const pr of purchaseReturnDocs) {
+      if (isDocDeleted(pr)) continue;
+
+      const docDate =
+        parseDocDate(pr.date) ||
+        parseDocDate(pr.return_date) ||
+        parseDocDate(pr.created_at) ||
+        new Date();
+
+      const totalAmount = Number(pr.total_amount ?? pr.return_amount ?? 0);
+      const receivedAmount = Number(pr.received_amount ?? 0);
+      const balanceDue = Math.max(0, totalAmount - receivedAmount);
+      const returnNo = pr.return_number || pr.returnNumber || pr._id.toString();
+      const prItems = Array.isArray(pr.items) ? pr.items : [];
+      const expandedItems = prItems.map((item: any) => {
+        const qty = parseFloat(item.quantity) || 0;
+        const prc = parseFloat(item.rate ?? item.cost_price ?? item.costPrice ?? 0);
+        return {
+          name: item.itemName || item.name || item.product_name || "Item",
+          quantity: qty,
+          price: prc,
+          amount: parseFloat(item.amount) || qty * prc,
+          uom: item.uom || item.unit || "",
+        };
+      });
+
+      allTransactions.push({
+        id: pr._id.toString(),
+        type: "purchase_return",
+        description: "PURCHASE RETURN (Debit Note)",
+        items: expandedItems,
+        amount: totalAmount,
+        debit: balanceDue,
+        credit: 0,
+        orderId: returnNo,
+        dateTime: asISO(docDate),
+        docDate,
+        createdAt: parseDocDate(pr.created_at) || docDate,
       });
     }
 
@@ -411,6 +466,7 @@ export async function GET(request: NextRequest) {
         orderId: paymentNo,
         dateTime: asISO(docDate),
         docDate,
+        createdAt: parseDocDate(payment.created_at) || docDate,
       });
     }
 
@@ -465,6 +521,7 @@ export async function GET(request: NextRequest) {
         orderId: null,
         dateTime: asISO(docDate),
         docDate,
+        createdAt: parseDocDate(adj.created_at) || docDate,
       });
     }
 
@@ -489,8 +546,32 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    // Sort range transactions chronologically
-    inRangeTransactions.sort((a, b) => a.docDate.getTime() - b.docDate.getTime());
+    // Sort range transactions chronologically:
+    // 1. Primary: PKT calendar day (YYYY-MM-DD) so date-only noon UTC timestamps don't overtake same-day wall-clock timestamps
+    // 2. Secondary (same day): actual creation time (createdAt) so earlier-created bills always precede later-created returns/payments
+    // 3. Tertiary: logical type order
+    const TYPE_ORDER: Record<string, number> = {
+      order: 1,
+      purchase_bill: 2,
+      sale_return: 3,
+      purchase_return: 4,
+      payment_in: 5,
+      payment_out: 6,
+      adjustment: 7,
+    };
+    inRangeTransactions.sort((a, b) => {
+      const dayA = toHTMLDateString(a.docDate) || "";
+      const dayB = toHTMLDateString(b.docDate) || "";
+      if (dayA !== dayB) return dayA.localeCompare(dayB);
+
+      const createdDiff = a.createdAt.getTime() - b.createdAt.getTime();
+      if (createdDiff !== 0) return createdDiff;
+
+      const docDiff = a.docDate.getTime() - b.docDate.getTime();
+      if (docDiff !== 0) return docDiff;
+
+      return (TYPE_ORDER[a.type] || 99) - (TYPE_ORDER[b.type] || 99);
+    });
 
     // Calculate running balances
     let runningBalance = calculatedOpeningBalance;
@@ -553,7 +634,7 @@ export async function GET(request: NextRequest) {
       .reduce((sum, t) => sum + (t.credit || 0), 0);
 
     const totalPaymentsOut = transactions
-      .filter((t) => t.type === "payment_out")
+      .filter((t) => t.type === "payment_out" || t.type === "purchase_return")
       .reduce((sum, t) => sum + (t.debit || 0), 0);
 
     const totalDebit = transactions.reduce((sum, t) => sum + (t.debit || 0), 0);

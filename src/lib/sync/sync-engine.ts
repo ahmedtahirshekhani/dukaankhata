@@ -60,7 +60,7 @@ export class SyncEngine {
         [db.products, db.parties, db.orders, 
         db.party_transactions, db.party_ledger_entries, db.party_balance_state,
         db.purchase_bills, db.expenses, db.quotations, db.categories, db.branches, db.payment_methods,
-        db.vendor_transactions, db.sale_return_transactions,
+        db.vendor_transactions, db.sale_return_transactions, db.purchase_return_transactions,
         db.transactions, db.subscriptions, db.configurations,
         db.inventory_batches, db.stock_adjustments, db.cash_adjustments,
         db.users, db.modules, db.permissions, db.roles, db.role_permissions, db.user_roles],
@@ -79,6 +79,19 @@ export class SyncEngine {
           if (data.branches?.length) promises.push(db.branches.bulkPut(data.branches));
           if (data.vendor_transactions?.length) promises.push(db.vendor_transactions.bulkPut(data.vendor_transactions));
           if (data.sale_return_transactions?.length) promises.push(db.sale_return_transactions.bulkPut(data.sale_return_transactions));
+          if (data.purchase_return_transactions?.length) {
+            const localPrs = await db.purchase_return_transactions.toArray();
+            const tempPrs = localPrs.filter((r: any) => r.id && !/^[0-9a-fA-F]{24}$/.test(String(r.id)));
+            for (const loc of tempPrs) {
+              const locRetNo = loc.return_number || loc.returnNumber;
+              const matchedServer = data.purchase_return_transactions.find((srv: any) =>
+                (srv.local_id && String(srv.local_id) === String(loc.id)) ||
+                (locRetNo && (srv.return_number === locRetNo || srv.returnNumber === locRetNo))
+              );
+              if (matchedServer) await db.purchase_return_transactions.delete(loc.id);
+            }
+            promises.push(db.purchase_return_transactions.bulkPut(data.purchase_return_transactions));
+          }
           if (data.transactions?.length) promises.push(db.transactions.bulkPut(data.transactions));
           if (data.subscriptions?.length) promises.push(db.subscriptions.bulkPut(data.subscriptions));
           if (data.inventory_batches?.length) {
