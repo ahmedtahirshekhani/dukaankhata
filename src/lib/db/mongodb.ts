@@ -350,6 +350,31 @@ export async function createIndexes() {
     await safeIndex(COLLECTIONS.CASH_ADJUSTMENTS, { user_id: 1, updated_at: -1 });
     await safeIndex(COLLECTIONS.CASH_ADJUSTMENTS, { user_id: 1, ref_no: 1 });
 
+    const incrementalSyncCollections = [
+      COLLECTIONS.PRODUCTS,
+      COLLECTIONS.PARTIES,
+      COLLECTIONS.ORDERS,
+      COLLECTIONS.PARTY_TRANSACTIONS,
+      COLLECTIONS.PARTY_LEDGER_ENTRIES,
+      COLLECTIONS.PARTY_BALANCE_STATE,
+      COLLECTIONS.PURCHASE_BILLS,
+      COLLECTIONS.EXPENSES,
+      COLLECTIONS.QUOTATIONS,
+      COLLECTIONS.CATEGORIES,
+      COLLECTIONS.BRANCHES,
+      COLLECTIONS.PAYMENT_METHODS,
+      COLLECTIONS.VENDOR_TRANSACTIONS,
+      COLLECTIONS.SALE_RETURN_TRANSACTIONS,
+      COLLECTIONS.TRANSACTIONS,
+      COLLECTIONS.SUBSCRIPTIONS,
+      COLLECTIONS.CONFIGURATIONS,
+      COLLECTIONS.INVENTORY_BATCHES,
+      COLLECTIONS.STOCK_ADJUSTMENTS,
+    ];
+    for (const name of incrementalSyncCollections) {
+      await safeIndex(name, { user_id: 1, updated_at: -1 });
+    }
+
     console.log("MongoDB indexes processed successfully");
   } catch (error) {
     console.error("Error creating MongoDB indexes:", error);

@@ -1,6 +1,23 @@
-import { getCollection, COLLECTIONS, toObjectId, isValidObjectId } from '@/lib/db/mongodb';
+import { getCollection, COLLECTIONS, toObjectId } from '@/lib/db/mongodb';
 import { NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth/utils';
+
+const CORE_COLLECTION_NAMES = new Set([
+  'products',
+  'parties',
+  'party_balance_state',
+  'categories',
+  'branches',
+  'payment_methods',
+  'configurations',
+  'subscriptions',
+  'users',
+  'modules',
+  'permissions',
+  'roles',
+  'role_permissions',
+  'user_roles',
+]);
 
 export async function GET(request: Request) {
   try {
@@ -9,6 +26,7 @@ export async function GET(request: Request) {
 
     const { searchParams } = new URL(request.url);
     const lastSyncStr = searchParams.get('last_sync');
+    const phase = searchParams.get('phase'); // 'core' | 'rest' | null (all)
     let query: any = { user_id: toObjectId(user.id) };
 
     if (lastSyncStr) {
@@ -59,19 +77,29 @@ export async function GET(request: Request) {
       { name: 'roles', key: COLLECTIONS.ROLES, scope: 'owner_id' },
       { name: 'role_permissions', key: COLLECTIONS.ROLE_PERMISSIONS, scope: 'global' },
       { name: 'user_roles', key: COLLECTIONS.USER_ROLES, scope: 'shop_roles' },
-    ];
+    ].filter((col) => {
+      if (phase === 'core') return CORE_COLLECTION_NAMES.has(col.name);
+      if (phase === 'rest') return !CORE_COLLECTION_NAMES.has(col.name);
+      return true;
+    });
 
     const result: Record<string, any[]> = {};
-    
-    // Pre-fetch shop roles & staff IDs once for efficiency
-    const rolesColl = await getCollection(COLLECTIONS.ROLES);
-    const userRolesColl = await getCollection(COLLECTIONS.USER_ROLES);
-    const shopRoles = await rolesColl.find({ owner_id: toObjectId(user.id) }).toArray();
-    const shopRoleIds = shopRoles.map((r: any) => r._id);
-    const shopUserRoles = shopRoleIds.length ? await userRolesColl.find({ role_id: { $in: shopRoleIds } }).toArray() : [];
-    const staffIds = shopUserRoles.map((ur: any) => ur.user_id);
+    const needsStaffContext = collectionsToFetch.some(
+      (col) => col.scope === 'users_and_staff' || col.scope === 'shop_roles' || col.scope === 'owner_id'
+    );
 
-    // Fetch all collections in parallel via Promise.all
+    let shopRoleIds: any[] = [];
+    let staffIds: any[] = [];
+
+    if (needsStaffContext) {
+      const rolesColl = await getCollection(COLLECTIONS.ROLES);
+      const userRolesColl = await getCollection(COLLECTIONS.USER_ROLES);
+      const shopRoles = await rolesColl.find({ owner_id: toObjectId(user.id) }).toArray();
+      shopRoleIds = shopRoles.map((r: any) => r._id);
+      const shopUserRoles = shopRoleIds.length ? await userRolesColl.find({ role_id: { $in: shopRoleIds } }).toArray() : [];
+      staffIds = shopUserRoles.map((ur: any) => ur.user_id);
+    }
+
     await Promise.all(
       collectionsToFetch.map(async (col) => {
         const dbCol = await getCollection(col.key);
@@ -106,84 +134,38 @@ export async function GET(request: Request) {
       })
     );
 
-    // Fetch pending invitations for this shop owner and synthesize as pending users and user_roles
-    const invColl = await getCollection(COLLECTIONS.INVITATIONS);
-    const pendingInvites = await invColl.find({
-      owner_id: toObjectId(user.id),
-      status: "pending"
-    }).toArray();
+    if (phase !== 'rest') {
+      const invColl = await getCollection(COLLECTIONS.INVITATIONS);
+      const pendingInvites = await invColl.find({
+        owner_id: toObjectId(user.id),
+        status: "pending"
+      }).toArray();
 
-    const pendingUserDocs: any[] = [];
-    const pendingUserRoleDocs: any[] = [];
+      const pendingUserDocs: any[] = [];
+      const pendingUserRoleDocs: any[] = [];
 
-    pendingInvites.forEach(inv => {
-      const invId = `inv-${inv._id.toString()}`;
-      pendingUserDocs.push({
-        id: invId,
-        name: "Pending Invite",
-        email: inv.email,
-        role: "staff",
-        is_pending: true,
-        created_at: inv.created_at || new Date(),
-        updated_at: inv.last_sent_at || inv.created_at || new Date()
+      pendingInvites.forEach(inv => {
+        const invId = `inv-${inv._id.toString()}`;
+        pendingUserDocs.push({
+          id: invId,
+          name: "Pending Invite",
+          email: inv.email,
+          role: "staff",
+          is_pending: true,
+          created_at: inv.created_at || new Date(),
+          updated_at: inv.last_sent_at || inv.created_at || new Date()
+        });
+
+        pendingUserRoleDocs.push({
+          id: `ur-${invId}`,
+          user_id: invId,
+          role_id: inv.role_id ? inv.role_id.toString() : null
+        });
       });
 
-      pendingUserRoleDocs.push({
-        id: `ur-${invId}`,
-        user_id: invId,
-        role_id: inv.role_id ? inv.role_id.toString() : null
-      });
-    });
-
-    result.users = [...(result.users || []), ...pendingUserDocs];
-    result.user_roles = [...(result.user_roles || []), ...pendingUserRoleDocs];
-
-    // Reconcile party balance for parties with 0 active transactions
-    if (result.parties && Array.isArray(result.parties)) {
-      const activeOrders = (result.orders || []).filter((o: any) => o.status !== "cancelled" && o.status !== "deleted" && o.is_delete !== 1 && o.is_delete !== "1");
-      const activePbs = (result.purchase_bills || []).filter((b: any) => b.status !== "cancelled" && b.status !== "deleted" && b.is_delete !== 1 && b.is_delete !== "1");
-      const activeSrs = (result.sale_return_transactions || []).filter((r: any) => r.status !== "cancelled" && r.status !== "deleted" && r.is_delete !== 1 && r.is_delete !== "1");
-      const activePrs = (result.purchase_return_transactions || []).filter((r: any) => r.status !== "cancelled" && r.status !== "deleted" && r.is_delete !== 1 && r.is_delete !== "1" && r.is_deleted !== true);
-      const activePts = (result.party_transactions || []).filter((t: any) => t.status !== "cancelled" && t.status !== "deleted" && t.is_delete !== 1 && t.is_delete !== "1");
-
-      const partiesCol = await getCollection(COLLECTIONS.PARTIES);
-      const balanceStateCol = await getCollection(COLLECTIONS.PARTY_BALANCE_STATE);
-
-      for (const p of result.parties) {
-        const pId = p.id;
-        const hasOrder = activeOrders.some((o: any) => String(o.customer_id || o.customerId || o.party_id || o.partyId || "") === pId);
-        const hasPb = activePbs.some((b: any) => String(b.party_id || b.partyId || "") === pId);
-        const hasSr = activeSrs.some((r: any) => String(r.customerId || r.customer_id || r.party_id || r.partyId || "") === pId);
-        const hasPr = activePrs.some((r: any) => String(r.partyId || r.party_id || "") === pId);
-        const hasPt = activePts.some((t: any) => String(t.customerId || t.customer_id || t.party_id || t.partyId || "") === pId);
-
-        if (!hasOrder && !hasPb && !hasSr && !hasPr && !hasPt) {
-          const trueBal = Number(p.opening_balance ?? 0);
-          if (p.balance !== trueBal) {
-            p.balance = trueBal;
-            if (pId && isValidObjectId(pId)) {
-              await partiesCol.updateOne(
-                { _id: toObjectId(pId) },
-                { $set: { balance: trueBal, updated_at: new Date() } }
-              );
-              await balanceStateCol.updateOne(
-                { user_id: toObjectId(user.id), party_id: toObjectId(pId) },
-                { $set: { current_balance: trueBal, updated_at: new Date() } },
-                { upsert: true }
-              );
-            }
-          }
-        }
-      }
+      result.users = [...(result.users || []), ...pendingUserDocs];
+      result.user_roles = [...(result.user_roles || []), ...pendingUserRoleDocs];
     }
-
-    console.log('SYNC RESULT:', {
-      payment_methods: result.payment_methods?.length,
-      permissions: result.permissions?.length,
-      modules: result.modules?.length,
-      users: result.users?.length,
-      pending_invites: pendingInvites.length,
-    });
 
     return NextResponse.json({
       data: result,

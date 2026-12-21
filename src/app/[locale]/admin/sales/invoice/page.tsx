@@ -21,7 +21,7 @@ import {
 import { cn } from "@/lib/utils";
 import { safeDate } from "@/lib/date-utils";
 import { db } from "@/lib/db/offline-db";
-import { SyncEngine } from "@/lib/sync/sync-engine";
+import { SyncEngine, hasCompletedInitialSync } from "@/lib/sync/sync-engine";
 import { useOfflineOrders } from "@/lib/hooks/useOfflineData";
 import { updateOfflinePartyBalance } from "@/lib/ledger/offline-ledger";
 import { usePermissions } from "@/hooks/use-permissions";
@@ -77,7 +77,7 @@ export default function OrdersPage() {
 
   // Track initial sync readiness
   const [isSyncReady, setIsSyncReady] = useState(
-    () => typeof window !== "undefined" && !!localStorage.getItem("last_sync_timestamp")
+    () => hasCompletedInitialSync()
   );
 
   useEffect(() => {

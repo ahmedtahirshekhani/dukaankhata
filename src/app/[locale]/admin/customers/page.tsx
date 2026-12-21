@@ -35,7 +35,7 @@ import { ErrorDialog } from "@/components/dialogs/error-dialog";
 import { ConfirmDialog } from "@/components/dialogs/confirm-dialog";
 import { checkPartyHasTransactionsOffline } from "@/lib/entity-checks/offline";
 import { useOfflineCustomers } from "@/lib/hooks/useOfflineData";
-import { SyncEngine } from "@/lib/sync/sync-engine";
+import { SyncEngine, hasCompletedInitialSync } from "@/lib/sync/sync-engine";
 import { db } from "@/lib/db/offline-db";
 import { usePermissions } from "@/hooks/use-permissions";
 import { toast } from "sonner";
@@ -122,7 +122,7 @@ export default function PartiesPage() {
   }, [processedCustomers, tableState]);
 
   // Sync state initialization
-  const [isSyncReady, setIsSyncReady] = useState(() => typeof window !== 'undefined' && !!localStorage.getItem('last_sync_timestamp'));
+  const [isSyncReady, setIsSyncReady] = useState(() => hasCompletedInitialSync());
   useEffect(() => {
     const handleSyncComplete = () => setIsSyncReady(true);
     window.addEventListener('initialSyncComplete', handleSyncComplete);

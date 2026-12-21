@@ -4,9 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import { AdminLayout } from "@/components/layout/admin-layout";
 import { useSession } from "next-auth/react";
-import { SyncEngine } from "@/lib/sync/sync-engine";
-import { Loader2 } from "lucide-react";
-import { useTranslations } from "next-intl";
+import { SyncEngine, hasCompletedInitialSync } from "@/lib/sync/sync-engine";
 
 export default function Layout({
   children,
@@ -16,7 +14,6 @@ export default function Layout({
   const router = useRouter();
   const pathname = usePathname();
   const { data: session, status } = useSession();
-  const tCommon = useTranslations("common");
   const [isInitialSyncing, setIsInitialSyncing] = useState(false);
 
   useEffect(() => {
@@ -35,22 +32,30 @@ export default function Layout({
   // Initial Sync when user logs in and is authenticated
   useEffect(() => {
     if (status === "authenticated" && session?.user) {
-      const lastSync = typeof window !== 'undefined' ? localStorage.getItem('last_sync_timestamp') : null;
-      
-      if (!lastSync) {
+      let cancelled = false;
+
+      const runSync = async () => {
+        const alreadySynced = hasCompletedInitialSync();
+
+        if (alreadySynced) {
+          SyncEngine.pullInitialData().catch(console.error);
+          return;
+        }
+
         setIsInitialSyncing(true);
-        SyncEngine.pullInitialData()
-          .then(() => setIsInitialSyncing(false))
-          .catch((error) => {
-             console.error(error);
-             setIsInitialSyncing(false);
-          });
-      } else {
-        // Check if sync already happened recently or just trigger it in background
-        SyncEngine.pullInitialData().catch(console.error);
-      }
-      
-      // Also attempt to push any pending queues
+        try {
+          await SyncEngine.pullInitialData(true, { phase: "core", skipTimestamp: true });
+          if (!cancelled) setIsInitialSyncing(false);
+          await SyncEngine.pullInitialData(true, { phase: "rest" });
+        } catch (error) {
+          console.error(error);
+          if (!cancelled) setIsInitialSyncing(false);
+        } finally {
+          if (!cancelled) setIsInitialSyncing(false);
+        }
+      };
+
+      runSync();
       SyncEngine.pushQueue().catch(console.error);
       
       const handleOnline = () => {
@@ -60,6 +65,7 @@ export default function Layout({
       
       window.addEventListener("online", handleOnline);
       return () => {
+        cancelled = true;
         window.removeEventListener("online", handleOnline);
       };
     }

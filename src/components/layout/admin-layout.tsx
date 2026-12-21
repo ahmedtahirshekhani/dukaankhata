@@ -1389,10 +1389,11 @@ export function AdminLayout({ children, isInitialSyncing = false }: { children: 
               </div>
             </div>
           ) : isClearingCache || isInitialSyncing ? (
-            <div className="flex flex-col items-center justify-center h-[80vh]">
-              <Loader2 className="h-10 w-10 animate-spin text-primary mb-4" />
+            <div className="flex flex-col items-center justify-center h-[80vh] px-6">
+              <img src="/logo-no-bg.png" alt="DukaanKhata" className="h-16 w-auto mb-8" />
+              <Loader2 className="h-8 w-8 animate-spin text-primary mb-4" />
               <h2 className="text-xl font-semibold">{tCommon("syncingData") || "Syncing Data..."}</h2>
-              <p className="text-muted-foreground mt-2 text-sm">{tCommon("pleaseWait") || "Please wait while we set up your offline database."}</p>
+              <p className="text-muted-foreground mt-2 text-sm text-center max-w-xs">{tCommon("pleaseWait") || "Please wait while we set up your offline database."}</p>
             </div>
           ) : (
             <>

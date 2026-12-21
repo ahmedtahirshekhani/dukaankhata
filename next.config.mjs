@@ -14,7 +14,7 @@ const withPWA = withPWAInit({
   fallbacks: {
     document: '/offline.html',
   },
-  publicExcludes: ['!manifest.json', '!sw.js'],
+  publicExcludes: ['!manifest.json', '!sw.js', 'splash/**/*'],
   workboxOptions: {
     disableDevLogs: true,
     skipWaiting: true,

@@ -1,11 +1,42 @@
 import { db, SyncOperation } from '../db/offline-db';
 import { toast } from 'sonner';
 
+export function getWorkspaceId(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    const infoStr = localStorage.getItem('tenant_info');
+    if (infoStr) {
+      const info = JSON.parse(infoStr);
+      return info.userId || '';
+    }
+  } catch (e) {}
+  return '';
+}
+
+export function getSyncTimestampKey(workspaceId?: string): string {
+  const id = workspaceId ?? getWorkspaceId();
+  return id ? `last_sync_timestamp_${id}` : 'last_sync_timestamp';
+}
+
+export function hasCompletedInitialSync(): boolean {
+  if (typeof window === 'undefined') return false;
+  const key = getSyncTimestampKey();
+  return !!(localStorage.getItem(key) || localStorage.getItem('last_sync_timestamp'));
+}
+
+function persistSyncTimestamp(serverTimestamp: string, workspaceId?: string) {
+  const key = getSyncTimestampKey(workspaceId);
+  localStorage.setItem(key, serverTimestamp);
+  localStorage.setItem('last_sync_timestamp', serverTimestamp);
+}
+
+export type SyncPullPhase = 'core' | 'rest' | 'full';
+
 export class SyncEngine {
   
   private static isPullingData = false;
 
-  static async pullInitialData(force = false) {
+  static async pullInitialData(force = false, options: { phase?: SyncPullPhase; skipTimestamp?: boolean } = {}) {
     if (this.isPullingData) return true;
     
     try {
@@ -27,17 +58,8 @@ export class SyncEngine {
         // even if the first sync hasn't completed yet
         localStorage.setItem('last_local_sync_time', Date.now().toString());
       }
-      let workspaceId = "";
-      try {
-        const infoStr = localStorage.getItem('tenant_info');
-        if (infoStr) {
-          const info = JSON.parse(infoStr);
-          workspaceId = info.userId || "";
-        }
-      } catch(e) {}
-
-      const timestampKey = workspaceId ? `last_sync_timestamp_${workspaceId}` : 'last_sync_timestamp';
-      let lastSyncTimestamp = localStorage.getItem(timestampKey);
+      const workspaceId = getWorkspaceId();
+      let lastSyncTimestamp = localStorage.getItem(getSyncTimestampKey(workspaceId)) || localStorage.getItem('last_sync_timestamp');
       
       if (lastSyncTimestamp) {
         // If essential RBAC tables are empty, the cache is outdated (prior to RBAC feature).
@@ -49,7 +71,15 @@ export class SyncEngine {
         }
       }
 
-      const url = lastSyncTimestamp ? `/api/sync?last_sync=${encodeURIComponent(lastSyncTimestamp)}&_t=${Date.now()}` : `/api/sync?_t=${Date.now()}`;
+      const params = new URLSearchParams();
+      params.set('_t', String(Date.now()));
+      if (lastSyncTimestamp && options.phase !== 'rest') {
+        params.set('last_sync', lastSyncTimestamp);
+      }
+      if (options.phase && options.phase !== 'full') {
+        params.set('phase', options.phase);
+      }
+      const url = `/api/sync?${params.toString()}`;
       const response = await fetch(url, { cache: 'no-store' });
       if (!response.ok) throw new Error('Failed to fetch initial sync data');
       
@@ -169,7 +199,9 @@ export class SyncEngine {
         }
       );
       
-      localStorage.setItem(timestampKey, server_timestamp);
+      if (!options.skipTimestamp) {
+        persistSyncTimestamp(server_timestamp, workspaceId);
+      }
       if (typeof window !== 'undefined') {
         localStorage.setItem('last_local_sync_time', Date.now().toString());
       }
