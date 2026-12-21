@@ -28,6 +28,13 @@ export interface InvoiceCharge {
   value: number;
 }
 
+export type PrintFormat = "a4" | "thermal" | "thermal58" | "thermal80" | "letter";
+
+export const isThermalPrintFormat = (
+  format?: PrintFormat,
+): format is "thermal" | "thermal58" | "thermal80" =>
+  format === "thermal" || format === "thermal58" || format === "thermal80";
+
 export interface InvoicePreviewProps {
   invoiceNo: string;
   customer: {
@@ -58,7 +65,7 @@ export interface InvoicePreviewProps {
   companyPhone?: string;
   companyEmail?: string;
   customerNotes?: string;
-  printFormat?: "a4" | "thermal" | "letter";
+  printFormat?: PrintFormat;
   isScreen?: boolean;
 }
 
@@ -124,11 +131,28 @@ export const InvoicePreview = forwardRef<HTMLDivElement, InvoicePreviewProps>(
   ) => {
     const t = useTranslations("invoice");
     const remainingBalance = Math.max(0, total - paidAmount);
-    const isThermal = printFormat === "thermal";
+    const isThermal = isThermalPrintFormat(printFormat);
+    const isThermal58 = printFormat === "thermal58";
 
     // ─── Size tokens ────────────────────────────────────────────────────────────
     // All sizing via inline styles so html2canvas / print see identical values.
-    const S = isThermal
+    const S = isThermal58
+      ? {
+          outerPad: "4px",
+          outerPadNum: 4,
+          minHeight: "auto",
+          headerFontSize: "13px",
+          textFontSize: "10px",
+          boldFontSize: "11px",
+          labelFontSize: "8px",
+          logoH: "32px",
+          sigH: "36px",
+          sigW: "90px",
+          headerGap: "4px",
+          sectionGap: "6px",
+          cellPad: "4px 2px",
+        }
+      : isThermal
       ? {
           outerPad: "8px",
           outerPadNum: 8,
@@ -142,6 +166,7 @@ export const InvoicePreview = forwardRef<HTMLDivElement, InvoicePreviewProps>(
           sigW: "120px",
           headerGap: "8px",
           sectionGap: "10px",
+          cellPad: "6px 4px",
         }
       : {
           outerPad: "24px",
@@ -156,6 +181,7 @@ export const InvoicePreview = forwardRef<HTMLDivElement, InvoicePreviewProps>(
           sigW: "192px",
           headerGap: "16px",
           sectionGap: "24px",
+          cellPad: "10px 8px",
         };
 
     return (
@@ -223,8 +249,8 @@ export const InvoicePreview = forwardRef<HTMLDivElement, InvoicePreviewProps>(
                     alt="Company Logo"
                     className="invoice-company-logo"
                     style={{
-                      maxHeight: "50px",
-                      maxWidth: "120px",
+                      maxHeight: S.logoH,
+                      maxWidth: S.sigW,
                       height: "auto",
                       width: "auto",
                       objectFit: "contain",
@@ -497,7 +523,7 @@ export const InvoicePreview = forwardRef<HTMLDivElement, InvoicePreviewProps>(
             <table className="invoice-items-table" style={{ width: "100%", borderCollapse: "collapse", fontSize: S.textFontSize }}>
               <thead>
                 <tr style={{ borderBottom: isThermal ? "1.5px dashed #000000" : "2px solid #94a3b8" }}>
-                  <th style={{ textAlign: "left", padding: isThermal ? "6px 4px" : "10px 8px", fontWeight: 700, color: "#0f172a" }}>
+                  <th style={{ textAlign: "left", padding: S.cellPad, fontWeight: 700, color: "#0f172a" }}>
                     {t("item")}
                   </th>
                   {!isThermal && (
@@ -505,7 +531,7 @@ export const InvoicePreview = forwardRef<HTMLDivElement, InvoicePreviewProps>(
                       {t("sellPrice")}
                     </th>
                   )}
-                  <th style={{ textAlign: "right", padding: isThermal ? "6px 4px" : "10px 8px", fontWeight: 700, color: "#0f172a" }}>
+                  <th style={{ textAlign: "right", padding: S.cellPad, fontWeight: 700, color: "#0f172a" }}>
                     {t("qty")}
                   </th>
                   {!isThermal && (
@@ -519,11 +545,11 @@ export const InvoicePreview = forwardRef<HTMLDivElement, InvoicePreviewProps>(
                     </th>
                   )}
                   {isThermal && (
-                    <th style={{ textAlign: "right", padding: "6px 4px", fontWeight: 700, color: "#0f172a" }}>
+                    <th style={{ textAlign: "right", padding: S.cellPad, fontWeight: 700, color: "#0f172a" }}>
                       {t("sellPrice") || "Rate"}
                     </th>
                   )}
-                  <th style={{ textAlign: "right", padding: isThermal ? "6px 4px" : "10px 8px", fontWeight: 700, color: "#0f172a" }}>
+                  <th style={{ textAlign: "right", padding: S.cellPad, fontWeight: 700, color: "#0f172a" }}>
                     {t("total")}
                   </th>
                 </tr>
@@ -538,7 +564,7 @@ export const InvoicePreview = forwardRef<HTMLDivElement, InvoicePreviewProps>(
                   return (
                     <tr key={product.id} style={{ borderBottom: isThermal ? "1px dotted #000000" : "1px solid #f1f5f9" }}>
                       {/* Product Name & Description & Thermal Discount */}
-                      <td style={{ padding: isThermal ? "6px 4px" : "10px 8px", verticalAlign: "top" }}>
+                      <td style={{ padding: S.cellPad, verticalAlign: "top", wordBreak: "break-word" }}>
                         <div style={{ fontWeight: 600, color: "#1e293b" }}>{product.name}</div>
                         {product.description && (
                           <div style={{
@@ -574,7 +600,7 @@ export const InvoicePreview = forwardRef<HTMLDivElement, InvoicePreviewProps>(
                       )}
 
                       {/* Qty (with UOM shortcut in Thermal) */}
-                      <td style={{ textAlign: "right", padding: isThermal ? "6px 4px" : "10px 8px", color: "#334155", whiteSpace: "nowrap" }}>
+                      <td style={{ textAlign: "right", padding: S.cellPad, color: "#334155", whiteSpace: "nowrap" }}>
                         {product.quantityType === "damaged" && (
                           <span style={{ fontSize: "10px", color: "#475569" }}>(dmg) </span>
                         )}
@@ -607,13 +633,13 @@ export const InvoicePreview = forwardRef<HTMLDivElement, InvoicePreviewProps>(
 
                       {/* Thermal Rate (before Total) */}
                       {isThermal && (
-                        <td style={{ textAlign: "right", padding: "6px 4px", color: "#334155", whiteSpace: "nowrap" }}>
+                        <td style={{ textAlign: "right", padding: S.cellPad, color: "#334155", whiteSpace: "nowrap" }}>
                           {formatCurrencyString(product.sell_price)}
                         </td>
                       )}
 
                       {/* Line Total */}
-                      <td style={{ textAlign: "right", padding: isThermal ? "6px 4px" : "10px 8px", fontWeight: 700, color: "#0f172a", whiteSpace: "nowrap" }}>
+                      <td style={{ textAlign: "right", padding: S.cellPad, fontWeight: 700, color: "#0f172a", whiteSpace: "nowrap" }}>
                         {formatCurrencyString(lineTotal)}
                       </td>
                     </tr>
@@ -719,9 +745,9 @@ export const InvoicePreview = forwardRef<HTMLDivElement, InvoicePreviewProps>(
                         src={signatureImage}
                         alt="Company Signature"
                         className="invoice-sig-img"
-                        style={{ maxHeight: S.sigH, maxWidth: "120px", height: "auto", width: "auto", objectFit: "contain", display: "block", marginBottom: "6px" }}
+                        style={{ maxHeight: S.sigH, maxWidth: S.sigW, height: "auto", width: "auto", objectFit: "contain", display: "block", marginBottom: "6px" }}
                       />
-                      <div style={{ width: "120px", borderTop: isThermal ? "1px solid #000000" : "1px solid #94a3b8", marginBottom: "4px" }} />
+                      <div style={{ width: S.sigW, borderTop: isThermal ? "1px solid #000000" : "1px solid #94a3b8", marginBottom: "4px" }} />
                       <div style={{ fontSize: "9px", color: "#475569", textTransform: "uppercase", letterSpacing: "0.08em", fontWeight: 700 }}>{companyName}</div>
                     </div>
                   )}
@@ -735,7 +761,7 @@ export const InvoicePreview = forwardRef<HTMLDivElement, InvoicePreviewProps>(
                           {t("customerSignature")}
                         </span>
                       </div>
-                      <div style={{ width: "120px", borderTop: isThermal ? "1px solid #000000" : "1px solid #94a3b8", marginBottom: "4px", marginLeft: "auto" }} />
+                      <div style={{ width: S.sigW, borderTop: isThermal ? "1px solid #000000" : "1px solid #94a3b8", marginBottom: "4px", marginLeft: "auto" }} />
                       <div style={{ fontSize: "9px", color: "#475569", textTransform: "uppercase", letterSpacing: "0.08em", fontWeight: 700 }}>{customer.name}</div>
                     </div>
                   )}

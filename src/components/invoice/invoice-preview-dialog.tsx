@@ -20,8 +20,10 @@ import {
 import { ChevronDown, Loader2, Printer, Receipt, Download } from "lucide-react";
 import {
   InvoicePreview,
+  isThermalPrintFormat,
   type InvoiceCharge,
   type InvoiceProduct,
+  type PrintFormat,
 } from "@/components/invoice/invoice-preview";
 import { PaymentDialog } from "@/components/invoice/payment-dialog";
 import { Switch } from "../ui/switch";
@@ -43,6 +45,182 @@ export const normalizeWhatsAppNumber = (phone?: string) => {
   }
   return digits;
 };
+
+const PRINT_FORMAT_STORAGE_KEY = "dk_invoice_print_format";
+
+function normalizePrintFormat(value: string | null): PrintFormat {
+  if (value === "thermal" || value === "thermal80") return "thermal80";
+  if (value === "thermal58" || value === "a4" || value === "letter") return value;
+  return "thermal80";
+}
+
+function getSavedPrintFormat(): PrintFormat {
+  if (typeof window === "undefined") return "thermal80";
+  return normalizePrintFormat(localStorage.getItem(PRINT_FORMAT_STORAGE_KEY));
+}
+
+function getThermalWidthMm(format: PrintFormat): 58 | 80 {
+  return format === "thermal58" ? 58 : 80;
+}
+
+function getThermalPreviewPx(format: PrintFormat): number {
+  return format === "thermal58" ? 220 : 320;
+}
+
+function getThermalPdfOptions(format: PrintFormat, filename: string) {
+  const widthMm = getThermalWidthMm(format);
+  const windowWidth = format === "thermal58" ? 220 : 320;
+  return {
+    margin: format === "thermal58" ? 2 : 4,
+    filename,
+    image: { type: "jpeg" as const, quality: 0.95 },
+    html2canvas: { scale: 2, windowWidth },
+    jsPDF: { unit: "mm" as const, format: [widthMm, 297], orientation: "portrait" as const },
+  };
+}
+
+function getPrintPageSetup(format: PrintFormat): {
+  size: string;
+  width: string;
+  padding: string;
+} {
+  switch (format) {
+    case "thermal58":
+    case "thermal":
+      return { size: "58mm 297mm", width: "58mm", padding: "1mm 1.5mm" };
+    case "thermal80":
+      return { size: "80mm 297mm", width: "80mm", padding: "2mm 3mm" };
+    case "letter":
+      return { size: "letter portrait", width: "215.9mm", padding: "10mm" };
+    case "a4":
+    default:
+      return { size: "A4 portrait", width: "210mm", padding: "10mm" };
+  }
+}
+
+function buildPrintHtml(title: string, invoiceHtml: string, format: PrintFormat) {
+  const setup = getPrintPageSetup(format);
+  const thermal = isThermalPrintFormat(format);
+  const logoH = format === "thermal58" ? "36px" : thermal ? "50px" : "64px";
+  const logoW = format === "thermal58" ? "90px" : thermal ? "120px" : "192px";
+
+  return `<!DOCTYPE html>
+          <html>
+            <head>
+              <title>${title}</title>
+              <style>
+                @page {
+                  size: ${setup.size};
+                  margin: 0 !important;
+                }
+                @media print {
+                  @page {
+                    size: ${setup.size};
+                    margin: 0 !important;
+                  }
+                }
+                * {
+                  box-sizing: border-box !important;
+                  -webkit-print-color-adjust: exact !important;
+                  print-color-adjust: exact !important;
+                  ${thermal ? "color: #000000 !important; border-color: #000000 !important;" : ""}
+                }
+                html, body {
+                  margin: 0 !important;
+                  padding: 0 !important;
+                  background: #ffffff !important;
+                  width: ${setup.width} !important;
+                  max-width: ${setup.width} !important;
+                }
+                body {
+                  padding: ${setup.padding} !important;
+                  font-family: Arial, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif !important;
+                }
+                .invoice-preview-container {
+                  border: none !important;
+                  box-shadow: none !important;
+                  width: 100% !important;
+                  max-width: 100% !important;
+                  margin: 0 auto !important;
+                  padding: 0 !important;
+                  background: #ffffff !important;
+                }
+                .invoice-preview-inner {
+                  padding: 0 !important;
+                  ${thermal ? "min-height: auto !important;" : ""}
+                }
+                table {
+                  width: 100% !important;
+                  border-collapse: collapse !important;
+                }
+                img.invoice-company-logo {
+                  max-height: ${logoH} !important;
+                  max-width: ${logoW} !important;
+                  height: auto !important;
+                  width: auto !important;
+                  object-fit: contain !important;
+                  display: block !important;
+                  margin: 0 auto 8px !important;
+                }
+                img.invoice-sig-img {
+                  max-height: ${logoH} !important;
+                  max-width: ${logoW} !important;
+                  height: auto !important;
+                  width: auto !important;
+                  object-fit: contain !important;
+                  display: block !important;
+                }
+                img {
+                  max-width: 100% !important;
+                  height: auto !important;
+                }
+              </style>
+            </head>
+            <body>
+              ${invoiceHtml}
+            </body>
+          </html>`;
+}
+
+function printHtmlDocument(html: string, width: string) {
+  const iframe = document.createElement("iframe");
+  iframe.setAttribute("title", "Print");
+  iframe.style.position = "fixed";
+  iframe.style.left = "0";
+  iframe.style.top = "0";
+  iframe.style.width = width;
+  iframe.style.height = "100vh";
+  iframe.style.border = "none";
+  iframe.style.opacity = "0";
+  iframe.style.pointerEvents = "none";
+  iframe.style.zIndex = "-1";
+  document.body.appendChild(iframe);
+
+  const iframeDoc = iframe.contentDocument || iframe.contentWindow?.document;
+  if (!iframeDoc) {
+    document.body.removeChild(iframe);
+    return;
+  }
+
+  iframeDoc.open();
+  iframeDoc.write(html);
+  iframeDoc.close();
+
+  const cleanup = () => {
+    if (document.body.contains(iframe)) {
+      document.body.removeChild(iframe);
+    }
+  };
+
+  const triggerPrint = () => {
+    iframe.contentWindow?.focus();
+    iframe.contentWindow?.print();
+    iframe.contentWindow?.addEventListener("afterprint", cleanup, { once: true });
+    window.setTimeout(cleanup, 60000);
+  };
+
+  window.setTimeout(triggerPrint, 400);
+}
 
 type BrandingPayload = {
   companyLogo: string | null;
@@ -101,6 +279,82 @@ interface InvoicePreviewDialogProps {
   customerNotes?: string;
 }
 
+function PrintFormatPicker({
+  printFormat,
+  onChange,
+  compact = false,
+}: {
+  printFormat: PrintFormat;
+  onChange: (format: PrintFormat) => void;
+  compact?: boolean;
+}) {
+  const t = useTranslations("invoice");
+  const radioClass = compact ? "w-3 h-3" : "w-4 h-4";
+  const labelClass = compact ? "text-xs flex items-center gap-1.5" : "text-xs sm:text-sm";
+
+  return (
+    <div className="flex flex-col gap-1.5 sm:gap-2">
+      <label className="flex items-center gap-2 cursor-pointer">
+        <input
+          type="radio"
+          name="printFormat"
+          value="a4"
+          checked={printFormat === "a4"}
+          onChange={() => onChange("a4")}
+          className={radioClass}
+        />
+        <span className={labelClass}>
+          {compact ? t("a4Size") : t("a4SizeStandard")}
+        </span>
+      </label>
+      <label className="flex items-center gap-2 cursor-pointer">
+        <input
+          type="radio"
+          name="printFormat"
+          value="thermal58"
+          checked={printFormat === "thermal58"}
+          onChange={() => onChange("thermal58")}
+          className={radioClass}
+        />
+        <span className={labelClass}>
+          {compact && <Receipt className="w-3.5 h-3.5 text-muted-foreground" />}
+          {t("thermalReceipt58mm")}
+        </span>
+      </label>
+      <label className="flex items-center gap-2 cursor-pointer">
+        <input
+          type="radio"
+          name="printFormat"
+          value="thermal80"
+          checked={printFormat === "thermal80" || printFormat === "thermal"}
+          onChange={() => onChange("thermal80")}
+          className={radioClass}
+        />
+        <span className={labelClass}>
+          {compact && <Receipt className="w-3.5 h-3.5 text-muted-foreground" />}
+          {t("thermalReceipt80mm")}
+        </span>
+      </label>
+      <label className="flex items-center gap-2 cursor-pointer">
+        <input
+          type="radio"
+          name="printFormat"
+          value="letter"
+          checked={printFormat === "letter"}
+          onChange={() => onChange("letter")}
+          className={radioClass}
+        />
+        <span className={labelClass}>
+          {compact ? t("letterSize") : t("letterSizeUS") || "Letter Size (US)"}
+        </span>
+      </label>
+      <p className="text-[10px] text-muted-foreground leading-snug pt-1">
+        {t("printDialogHint")}
+      </p>
+    </div>
+  );
+}
+
 export function InvoicePreviewDialog({
   open,
   onOpenChange,
@@ -156,9 +410,16 @@ export function InvoicePreviewDialog({
   const [includeSignature, setIncludeSignature] = useState(true);
   const [requestCustomerSignature, setRequestCustomerSignature] =
     useState(false);
-  const [printFormat, setPrintFormat] = useState<"a4" | "thermal" | "letter">(
-    "thermal",
-  );
+  const [printFormat, setPrintFormatState] = useState<PrintFormat>(getSavedPrintFormat);
+
+  const setPrintFormat = (format: PrintFormat) => {
+    setPrintFormatState(format);
+    try {
+      localStorage.setItem(PRINT_FORMAT_STORAGE_KEY, format);
+    } catch {
+      // Ignore storage errors (private mode)
+    }
+  };
   const [isPrinting, setIsPrinting] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);
   const [internalSendingWhatsApp, setInternalSendingWhatsApp] = useState(false);
@@ -351,14 +612,12 @@ export function InvoicePreviewDialog({
 
       switch (printFormat) {
         case "thermal":
-          // Thermal printer (80mm width, common for receipts)
-          opt = {
-            margin: 5,
-            filename: `${invoiceNo || "preview"}_receipt.pdf`,
-            image: { type: "jpeg", quality: 0.95 },
-            html2canvas: { scale: 2, windowWidth: 320 },
-            jsPDF: { unit: "mm", format: [80, 297], orientation: "portrait" },
-          };
+        case "thermal58":
+        case "thermal80":
+          opt = getThermalPdfOptions(
+            printFormat === "thermal" ? "thermal80" : printFormat,
+            `${invoiceNo || "preview"}_receipt.pdf`,
+          );
           break;
         case "letter":
           // US Letter size
@@ -496,13 +755,12 @@ export function InvoicePreviewDialog({
       let opt: any;
       switch (printFormat) {
         case "thermal":
-          opt = {
-            margin: 5,
-            filename: `${invoiceNo || "invoice"}_receipt.pdf`,
-            image: { type: "jpeg", quality: 0.95 },
-            html2canvas: { scale: 2, windowWidth: 320 },
-            jsPDF: { unit: "mm", format: [80, 297], orientation: "portrait" },
-          };
+        case "thermal58":
+        case "thermal80":
+          opt = getThermalPdfOptions(
+            printFormat === "thermal" ? "thermal80" : printFormat,
+            `${invoiceNo || "invoice"}_receipt.pdf`,
+          );
           break;
         case "letter":
           opt = {
@@ -542,176 +800,15 @@ export function InvoicePreviewDialog({
     if (!invoiceRef.current || typeof window === "undefined") return;
 
     setIsPrinting(true);
-    // Wait a tick for the DOM to update so zoom is removed
     await new Promise((resolve) => setTimeout(resolve, 50));
     try {
-      // Create hidden iframe for printing
-      const iframe = document.createElement("iframe");
-      iframe.style.position = "fixed";
-      iframe.style.right = "0";
-      iframe.style.bottom = "0";
-      iframe.style.width = "0";
-      iframe.style.height = "0";
-      iframe.style.border = "none";
-      document.body.appendChild(iframe);
-
-      const iframeDoc =
-        iframe.contentDocument || iframe.contentWindow?.document;
-      if (!iframeDoc) {
-        document.body.removeChild(iframe);
-        return;
-      }
-
-      if (printFormat === "thermal") {
-        // Direct Native Vector HTML Print for Thermal (Razor sharp text, no pixelation/fading)
-        iframeDoc.write(`
-          <!DOCTYPE html>
-          <html>
-            <head>
-              <title>${invoiceNo || "Invoice"}</title>
-              <style>
-                @page {
-                  margin: 0 !important;
-                  size: 80mm auto;
-                }
-                * {
-                  box-sizing: border-box !important;
-                  -webkit-print-color-adjust: exact !important;
-                  print-color-adjust: exact !important;
-                  color: #000000 !important;
-                  border-color: #000000 !important;
-                }
-                body {
-                  margin: 0 !important;
-                  padding: 2mm 3mm !important;
-                  background: #ffffff !important;
-                  font-family: Arial, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif !important;
-                  width: 80mm !important;
-                  color: #000000 !important;
-                }
-                .invoice-preview-container {
-                  border: none !important;
-                  box-shadow: none !important;
-                  width: 100% !important;
-                  margin: 0 auto !important;
-                  padding: 0 !important;
-                  background: #ffffff !important;
-                }
-                .invoice-preview-inner {
-                  padding: 0 !important;
-                  min-height: auto !important;
-                }
-                table {
-                  width: 100% !important;
-                  border-collapse: collapse !important;
-                }
-                th, td {
-                  color: #000000 !important;
-                  border-color: #000000 !important;
-                }
-                img.invoice-company-logo {
-                  max-height: 50px !important;
-                  max-width: 120px !important;
-                  height: auto !important;
-                  width: auto !important;
-                  object-fit: contain !important;
-                  display: block !important;
-                  margin: 0 auto 8px !important;
-                }
-                img.invoice-sig-img {
-                  max-height: 48px !important;
-                  max-width: 120px !important;
-                  height: auto !important;
-                  width: auto !important;
-                  object-fit: contain !important;
-                  display: block !important;
-                  margin-bottom: 6px !important;
-                }
-                img {
-                  max-width: 100% !important;
-                  height: auto !important;
-                }
-              </style>
-            </head>
-            <body>
-              ${invoiceRef.current.outerHTML}
-            </body>
-          </html>
-        `);
-        iframeDoc.close();
-
-        setTimeout(() => {
-          iframe.contentWindow?.focus();
-          iframe.contentWindow?.print();
-          setTimeout(() => {
-            if (document.body.contains(iframe)) {
-              document.body.removeChild(iframe);
-            }
-          }, 1000);
-        }, 300);
-        return;
-      }
-
-      // For A4 and Letter formats
-      const html2canvas = (await import("html2canvas")).default;
-      const windowWidth = printFormat === "letter" ? 612 : 794;
-      const scale = 2;
-
-      const canvas = await html2canvas(invoiceRef.current, {
-        scale: scale,
-        useCORS: true,
-        logging: false,
-        backgroundColor: "#ffffff",
-        windowWidth: windowWidth,
-      });
-
-      const imageData = canvas.toDataURL("image/png");
-
-      const pageCss =
-        printFormat === "letter"
-          ? `@page { margin: 0mm !important; size: letter portrait; }`
-          : `@page { margin: 0mm !important; size: A4 portrait; }`;
-      const imgCss = `width: calc(100% - 20mm); margin: 0 auto;`;
-
-      iframeDoc.write(`
-        <!DOCTYPE html>
-        <html>
-          <head>
-            <title>${invoiceNo || "Invoice"}</title>
-            <style>
-              @media print {
-                ${pageCss}
-                body { margin: 0 !important; padding: 0 !important; background: white; }
-                img { 
-                  ${imgCss}
-                  height: auto; 
-                  display: block; 
-                  break-inside: auto;
-                  page-break-inside: auto;
-                  break-before: avoid;
-                  page-break-before: avoid;
-                }
-              }
-              body { margin: 0; background: white; }
-              img { ${imgCss} height: auto; display: block; }
-            </style>
-          </head>
-          <body>
-            <img src="${imageData}" />
-          </body>
-        </html>
-      `);
-      iframeDoc.close();
-
-      // Wait for content to render, then trigger print
-      setTimeout(() => {
-        iframe.contentWindow?.print();
-        setTimeout(() => {
-          if (document.body.contains(iframe)) {
-            document.body.removeChild(iframe);
-          }
-        }, 1000);
-      }, 300);
+      const setup = getPrintPageSetup(printFormat);
+      const html = buildPrintHtml(
+        invoiceNo || "Invoice",
+        invoiceRef.current.outerHTML,
+        printFormat,
+      );
+      printHtmlDocument(html, setup.width);
     } catch (error) {
       console.error("Print error:", error);
     } finally {
@@ -741,7 +838,7 @@ export function InvoicePreviewDialog({
     <React.Fragment>
       <Dialog open={open} onOpenChange={onOpenChange}>
         <DialogContent
-          className={`max-h-[90vh] overflow-y-auto overflow-x-hidden w-[95vw] sm:w-full ${printFormat === "thermal" ? "max-w-3xl" : "max-w-4xl"
+          className={`max-h-[90vh] overflow-y-auto overflow-x-hidden w-[95vw] sm:w-full ${isThermalPrintFormat(printFormat) ? "max-w-3xl" : "max-w-4xl"
             } p-3 sm:p-6 transition-all duration-300`}
         >
           <DialogHeader>
@@ -755,10 +852,10 @@ export function InvoicePreviewDialog({
               <div
                 className="transition-all duration-300 origin-top"
                 style={{
-                  width: printFormat === 'thermal' ? '100%' : (printFormat === 'letter' ? '816px' : '794px'),
-                  maxWidth: printFormat === 'thermal' ? '320px' : 'none',
-                  minWidth: printFormat === 'thermal' ? '0' : (printFormat === 'letter' ? '816px' : '794px'),
-                  zoom: (isPrinting || isDownloading || internalSendingWhatsApp) ? 1 : (printFormat === 'thermal' ? 1 : zoomLevel),
+                  width: isThermalPrintFormat(printFormat) ? '100%' : (printFormat === 'letter' ? '816px' : '794px'),
+                  maxWidth: isThermalPrintFormat(printFormat) ? `${getThermalPreviewPx(printFormat)}px` : 'none',
+                  minWidth: isThermalPrintFormat(printFormat) ? '0' : (printFormat === 'letter' ? '816px' : '794px'),
+                  zoom: (isPrinting || isDownloading || internalSendingWhatsApp) ? 1 : (isThermalPrintFormat(printFormat) ? 1 : zoomLevel),
                 }}
               >
                 <InvoicePreview
@@ -801,47 +898,10 @@ export function InvoicePreviewDialog({
                     <Label className="text-xs sm:text-sm font-medium">
                       {t("printFormat")}
                     </Label>
-                    <div className="flex flex-col gap-1.5 sm:gap-2">
-                      <label className="flex items-center gap-2 cursor-pointer">
-                        <input
-                          type="radio"
-                          name="printFormat"
-                          value="a4"
-                          checked={printFormat === "a4"}
-                          onChange={(e) => setPrintFormat("a4")}
-                          className="w-4 h-4"
-                        />
-                        <span className="text-xs sm:text-sm">
-                          {t("a4SizeStandard")}
-                        </span>
-                      </label>
-                      <label className="flex items-center gap-2 cursor-pointer">
-                        <input
-                          type="radio"
-                          name="printFormat"
-                          value="thermal"
-                          checked={printFormat === "thermal"}
-                          onChange={(e) => setPrintFormat("thermal")}
-                          className="w-3 h-3 sm:w-4 sm:h-4"
-                        />
-                        <span className="text-xs sm:text-sm">
-                          {t("thermalReceipt80mm")}
-                        </span>
-                      </label>
-                      <label className="flex items-center gap-2 cursor-pointer">
-                        <input
-                          type="radio"
-                          name="printFormat"
-                          value="letter"
-                          checked={printFormat === "letter"}
-                          onChange={(e) => setPrintFormat("letter")}
-                          className="w-3 h-3 sm:w-4 sm:h-4"
-                        />
-                        <span className="text-xs sm:text-sm">
-                          {t("letterSizeUS") || "Letter Size (US)"}
-                        </span>
-                      </label>
-                    </div>
+                    <PrintFormatPicker
+                      printFormat={printFormat}
+                      onChange={setPrintFormat}
+                    />
                   </div>
 
                   {/* Party Signature Toggle */}
@@ -954,44 +1014,11 @@ export function InvoicePreviewDialog({
                         <Label className="text-xs font-medium">
                           {t("printFormat")}
                         </Label>
-                        <div className="flex flex-col gap-1.5">
-                          <label className="flex items-center gap-2 cursor-pointer">
-                            <input
-                              type="radio"
-                              name="printFormat"
-                              value="a4"
-                              checked={printFormat === "a4"}
-                              onChange={(e) => setPrintFormat("a4")}
-                              className="w-3 h-3"
-                            />
-                            <span className="text-xs flex items-center gap-1.5">{t("a4Size")}</span>
-                          </label>
-                          <label className="flex items-center gap-2 cursor-pointer">
-                            <input
-                              type="radio"
-                              name="printFormat"
-                              value="thermal"
-                              checked={printFormat === "thermal"}
-                              onChange={(e) => setPrintFormat("thermal")}
-                              className="w-3 h-3"
-                            />
-                            <span className="text-xs flex items-center gap-1.5">
-                              <Receipt className="w-3.5 h-3.5 text-muted-foreground" />
-                              {t("thermalReceipt")}
-                            </span>
-                          </label>
-                          <label className="flex items-center gap-2 cursor-pointer">
-                            <input
-                              type="radio"
-                              name="printFormat"
-                              value="letter"
-                              checked={printFormat === "letter"}
-                              onChange={(e) => setPrintFormat("letter")}
-                              className="w-3 h-3"
-                            />
-                            <span className="text-xs flex items-center gap-1.5">{t("letterSize")}</span>
-                          </label>
-                        </div>
+                        <PrintFormatPicker
+                          printFormat={printFormat}
+                          onChange={setPrintFormat}
+                          compact
+                        />
                       </div>
 
                       {/* UPDATED: Smaller buttons with consistent sizing */}
