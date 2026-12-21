@@ -1,0 +1,11 @@
+.jdk/
+.android-sdk/
+.secrets/
+*.keystore
+*.jks
+local.properties
+.gradle/
+.gradle-user/
+build/
+app/build/
+dist/
