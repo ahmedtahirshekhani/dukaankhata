@@ -17,10 +17,10 @@ export function LandingHeader() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const navigationLinks = [
-    { href: "#features", label: t("features") },
-    { href: "#benefits", label: t("benefits") },
-    { href: "#pricing", label: t("pricing") },
-    { href: "#contact", label: t("contact") },
+    { href: `/${locale}#features`, label: t("features") },
+    { href: `/${locale}#benefits`, label: t("benefits") },
+    { href: `/${locale}#pricing`, label: t("pricing") },
+    { href: `/${locale}#contact`, label: t("contact") },
   ];
 
   return (

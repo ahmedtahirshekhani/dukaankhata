@@ -244,6 +244,14 @@ function LoginForm({ params }: { params: { locale: string } }) {
                 {t("signUp")}
               </Link>
             </div>
+            <p className="text-center text-xs text-muted-foreground">
+              <Link
+                href={`/${params.locale}/privacy`}
+                className="hover:text-primary hover:underline"
+              >
+                {t("privacyPolicy")}
+              </Link>
+            </p>
           </form>
           {/* Support contact details */}
           <div className="mt-6 text-center text-xs text-muted-foreground">

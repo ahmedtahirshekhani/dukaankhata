@@ -12,7 +12,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { LogOut, Settings } from 'lucide-react';
+import { LogOut, Settings, Shield } from 'lucide-react';
 
 interface UserMenuProps {
   userName?: string;
@@ -57,6 +57,13 @@ export function UserMenu({ userName, userEmail, locale }: UserMenuProps) {
         <DropdownMenuItem onClick={goToSettings} className="gap-2">
           <Settings className="w-4 h-4" />
           <span>{t('settings')}</span>
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          onClick={() => router.push(`/${locale}/privacy`)}
+          className="gap-2"
+        >
+          <Shield className="w-4 h-4" />
+          <span>{t('privacyPolicy')}</span>
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem onClick={handleLogout} className="gap-2 text-red-600">

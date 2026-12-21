@@ -29,6 +29,25 @@ yarn-error.log*
 # local env files
 .env*.local
 
+# Android TWA toolchain, signing key, and local builds
+android/.jdk/
+android/.android-sdk/
+android/.secrets/
+android/*.keystore
+android/*.jks
+android/app-release-signed.apk
+android/app-release-bundle.aab
+android/app-release-unsigned-aligned.apk
+android/app-release-bundle-unsigned.aab
+android/app/build/
+android/build/
+android/.gradle/
+android/.gradle-user/
+android/local.properties
+android/keystore.properties
+android/dist/
+android/dist/
+
 # vercel
 .vercel
 

@@ -31,6 +31,7 @@
     "search": "Search",
     "filter": "Filter",
     "settings": "Settings",
+    "privacyPolicy": "Privacy Policy",
     "workspaces": "Workspaces",
     "switchWorkspace": "Switch Workspace",
     "leaveBlankExisting": "Leave empty if the user already has an account.",
@@ -339,6 +340,8 @@
     "passwordPlaceholder": "At least 8 characters",
     "confirmPasswordPlaceholder": "Confirm your password",
     "needHelpContactSupport": "Need help? Contact Support",
+    "privacyPolicy": "Privacy Policy",
+    "agreePrivacy": "By creating an account, you agree to our <policy>Privacy Policy</policy>.",
     "welcomeTitle": "Welcome to Dukaan Khata!",
     "welcomeHeading": "You've just joined the club! 🎉",
     "welcomeMessage1": "Your ledger is now as organized as your messy desk could never be.",
@@ -2318,7 +2321,11 @@
     "deleteAllDataWarning": "This action cannot be undone. All your orders, products, parties, transactions, and bank accounts will be permanently deleted.",
     "allDataDeletedSuccess": "All workspace data has been successfully deleted",
     "allDataDeleteFailed": "Failed to delete data",
-    "deleting": "Deleting..."
+    "deleting": "Deleting...",
+    "legal": "Legal",
+    "legalDescription": "How DukaanKhata collects, uses, and shares your data",
+    "privacyPolicy": "Privacy Policy",
+    "viewPrivacyPolicy": "View privacy policy"
   },
   "aiChat": {
     "title": "Dukaan Chat AI",

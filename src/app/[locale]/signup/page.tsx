@@ -1095,6 +1095,19 @@ export default function SignUpPage({ params }: { params: { locale: string } }) {
                   )}
                 </div>
 
+                <p className="text-center text-xs text-muted-foreground pt-1">
+                  {t.rich("agreePrivacy", {
+                    policy: (chunks) => (
+                      <Link
+                        href={`/${params.locale}/privacy`}
+                        className="text-blue-600 hover:underline font-medium"
+                      >
+                        {chunks}
+                      </Link>
+                    ),
+                  })}
+                </p>
+
                 <div className="text-center text-sm pt-2">
                   <span>{t("alreadyHaveAccount")} </span>
                   <Link

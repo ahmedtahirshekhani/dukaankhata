@@ -21,7 +21,7 @@ export function LandingFooter() {
       { label: t("contact"), href: `/${locale}#contact` },
     ],
     [t("legal")]: [
-      { label: t("privacyPolicy"), href: "#" },
+      { label: t("privacyPolicy"), href: `/${locale}/privacy` },
       { label: t("termsOfService"), href: "#" },
     ],
   };
@@ -59,12 +59,12 @@ export function LandingFooter() {
               <ul className="space-y-3">
                 {items.map((item, idx) => (
                   <li key={idx}>
-                    <a
+                    <Link
                       href={item.href}
                       className="text-sm text-muted-foreground hover:text-primary transition-colors duration-200"
                     >
                       {item.label}
-                    </a>
+                    </Link>
                   </li>
                 ))}
               </ul>

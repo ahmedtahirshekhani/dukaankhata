@@ -24,7 +24,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { AlertCircle, Loader2 } from "lucide-react";
+import { AlertCircle, ExternalLink, Loader2, Shield } from "lucide-react";
+import Link from "next/link";
 import { Switch } from "@/components/ui/switch";
 
 export default function SettingsPage({
@@ -458,6 +459,32 @@ export default function SettingsPage({
                   </div>
                 </form>
               )}
+            </CardContent>
+          </Card>
+
+          <Card className="mt-8">
+            <CardHeader>
+              <CardTitle>{t("legal")}</CardTitle>
+              <CardDescription>{t("legalDescription")}</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <Link
+                href={`/${params.locale}/privacy`}
+                className="flex items-center justify-between gap-4 rounded-lg border border-border p-4 hover:bg-muted/50 transition-colors"
+              >
+                <div className="flex items-center gap-3">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10">
+                    <Shield className="h-5 w-5 text-primary" />
+                  </div>
+                  <div>
+                    <p className="font-medium">{t("privacyPolicy")}</p>
+                    <p className="text-sm text-muted-foreground">
+                      {t("viewPrivacyPolicy")}
+                    </p>
+                  </div>
+                </div>
+                <ExternalLink className="h-4 w-4 shrink-0 text-muted-foreground" />
+              </Link>
             </CardContent>
           </Card>
 

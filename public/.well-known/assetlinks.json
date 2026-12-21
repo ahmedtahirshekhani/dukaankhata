@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "app.dukaankhata.twa",
+      "sha256_cert_fingerprints": [
+        "C5:E4:12:20:29:95:71:EB:9E:26:63:8A:6A:BA:7A:4A:54:FB:1B:C9:D0:D6:57:E3:D7:E8:91:72:4F:A8:0B:31"
+      ]
+    }
+  }
+]
