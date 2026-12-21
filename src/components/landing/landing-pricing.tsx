@@ -44,14 +44,14 @@ export function LandingPricing() {
   const locale = useLocale();
   const t = useTranslations("landing.pricing");
   const [proDialogOpen, setProDialogOpen] = useState(false);
-  const [selectedPlan, setSelectedPlan] = useState<"monthly" | "yearly" | "custom">("monthly");
-  const [selectedPlanPrice, setSelectedPlanPrice] = useState("1000");
+  const [selectedPlan, setSelectedPlan] = useState<"6month" | "yearly" | "custom">("6month");
+  const [selectedPlanPrice, setSelectedPlanPrice] = useState("5,000");
   const [selectedPlanName, setSelectedPlanName] = useState("DukaanKhata Pro");
 
   const trialDays = process.env.NEXT_PUBLIC_TRIAL_NUMBER_OF_DAYS || "7";
 
-  const whatsappMessage = selectedPlan === "monthly"
-    ? t("dialogWhatsappMessageMonthly")
+  const whatsappMessage = selectedPlan === "6month"
+    ? t("dialogWhatsappMessageSixMonths")
     : selectedPlan === "yearly"
     ? t("dialogWhatsappMessageYearly")
     : t("dialogWhatsappMessageCustom");
@@ -80,11 +80,14 @@ export function LandingPricing() {
         <div className="grid md:grid-cols-3 gap-8 max-w-6xl mx-auto mt-8">
           {plansData.map((plan) => {
             const isYearly = plan.billing === "yearly";
+            const isSixMonth = plan.billing === "6month";
             const isCustom = plan.billing === "custom" || plan.id === "custom";
             const billingLabel = isCustom
               ? t("billingCustom")
               : isYearly
-              ? "12 Month"
+              ? t("billingTwelveMonths")
+              : isSixMonth
+              ? t("billingSixMonths")
               : t("billingMonthly");
 
             const isCampaignLive = process.env.NEXT_PUBLIC_IS_YEARLY_CAMPAIGN_LIVE === "true";
@@ -194,7 +197,7 @@ export function LandingPricing() {
                       className="w-full text-base"
                       size="lg"
                       onClick={() => {
-                        setSelectedPlan(plan.id as "monthly" | "yearly" | "custom");
+                        setSelectedPlan(plan.id as "6month" | "yearly" | "custom");
                         setSelectedPlanPrice(displayPrice);
                         setSelectedPlanName(plan.name);
                         setProDialogOpen(true);
@@ -235,10 +238,10 @@ export function LandingPricing() {
                 Selected Plan
               </p>
               <p className="font-bold text-lg text-foreground">
-                {selectedPlan === "monthly" 
-                  ? `${selectedPlanName} - Monthly` 
+                {selectedPlan === "6month" 
+                  ? `${selectedPlanName} - 6 Months` 
                   : selectedPlan === "yearly" 
-                  ? `${selectedPlanName} - 12 Month` 
+                  ? `${selectedPlanName} - 12 Months` 
                   : selectedPlanName}
               </p>
               <p className="text-sm font-medium text-muted-foreground">

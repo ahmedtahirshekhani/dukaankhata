@@ -1,9 +1,9 @@
 [
   {
-    "id": "monthly",
-    "billing": "monthly",
+    "id": "6month",
+    "billing": "6month",
     "name": "Starter",
-    "price": "1000",
+    "price": "5,000",
     "originalPrice": "",
     "currency": "Rs.",
     "isPopular": true,
@@ -25,12 +25,12 @@
     "billing": "yearly",
     "name": "Growth",
     "price": "10,000",
-    "originalPrice": "12,000",
+    "originalPrice": "",
     "currency": "Rs.",
     "isPopular": false,
     "isRecommended": true,
-    "hasDiscountBadge": true,
-    "discountBadgeText": "Save 17%",
+    "hasDiscountBadge": false,
+    "discountBadgeText": "",
     "description": "Best value for growing businesses.",
     "features": [
       "Unlimited Invoices & Quotations",
