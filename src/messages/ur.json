@@ -472,6 +472,8 @@
     "damagedStock": "خراب اسٹاک (Damaged)",
     "adjustQuantity": "ایڈجسٹمنٹ مقدار",
     "currentStock": "موجودہ اسٹاک",
+    "currentStockEditTooltip": "موجودہ اسٹاک کو براہِ راست ایڈٹ نہیں کیا جا سکتا۔ براہِ کرم 'اسٹاک ایڈجسٹ کریں' استعمال کریں۔",
+    "useStockAdjustmentToChangeStock": "اسٹاک کی مقدار تبدیل کرنے کے لیے 'اسٹاک ایڈجسٹ کریں' استعمال کریں۔",
     "newStock": "نیا اسٹاک",
     "adjustmentReason": "ایڈجسٹمنٹ کی وجہ",
     "adjustmentDate": "تاریخ",

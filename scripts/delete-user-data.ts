@@ -70,6 +70,7 @@ async function deleteUserData(db: Db, userId: string, dryRun: boolean): Promise<
   await deleteCollection("party_transaction", COLLECTIONS.PARTY_TRANSACTIONS);
   await deleteCollection("vendor_transaction", COLLECTIONS.VENDOR_TRANSACTIONS);
   await deleteCollection("sale_return_transaction", COLLECTIONS.SALE_RETURN_TRANSACTIONS);
+  await deleteCollection("purchase_return_transactions", COLLECTIONS.PURCHASE_RETURN_TRANSACTIONS);
   await deleteCollection("purchase_bills", COLLECTIONS.PURCHASE_BILLS);
   await deleteCollection("party_ledger_entries", COLLECTIONS.PARTY_LEDGER_ENTRIES);
   await deleteCollection("party_balance_state", COLLECTIONS.PARTY_BALANCE_STATE);
@@ -78,6 +79,9 @@ async function deleteUserData(db: Db, userId: string, dryRun: boolean): Promise<
   await deleteCollection("quotations", COLLECTIONS.QUOTATIONS);
   await deleteCollection("categories", COLLECTIONS.CATEGORIES);
   await deleteCollection("branches", COLLECTIONS.BRANCHES);
+  await deleteCollection("stock_adjustments", COLLECTIONS.STOCK_ADJUSTMENTS);
+  await deleteCollection("inventory_batches", COLLECTIONS.INVENTORY_BATCHES);
+  await deleteCollection("cash_adjustments", COLLECTIONS.CASH_ADJUSTMENTS);
   await deleteCollection("chathistories", "chathistories");
 
   if (userEmail) {

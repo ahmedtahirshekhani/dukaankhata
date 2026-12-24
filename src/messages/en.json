@@ -471,6 +471,8 @@
     "damagedStock": "Damaged Stock",
     "adjustQuantity": "Quantity to Adjust",
     "currentStock": "Current Stock",
+    "currentStockEditTooltip": "Current stock cannot be edited directly. Please use 'Adjust Stock'.",
+    "useStockAdjustmentToChangeStock": "Use 'Adjust Stock' to change inventory quantity.",
     "newStock": "New Stock",
     "adjustmentReason": "Reason for Adjustment",
     "adjustmentDate": "Adjustment Date",
