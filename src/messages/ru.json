@@ -469,6 +469,8 @@
     "damagedStock": "Kharab Stock (Damaged)",
     "adjustQuantity": "Adjustment Miqdar",
     "currentStock": "Mojooda Stock",
+    "currentStockEditTooltip": "Mojooda stock ko direct edit nahi kiya ja sakta. Bara-e-meherbani 'Adjust Stock' istemal karain.",
+    "useStockAdjustmentToChangeStock": "Stock ki miqdar tabdeel karne ke liye 'Adjust Stock' istemal karain.",
     "newStock": "Naya Stock",
     "adjustmentReason": "Adjustment ki Wajah",
     "adjustmentDate": "Tareekh",
