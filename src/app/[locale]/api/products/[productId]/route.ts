@@ -134,10 +134,12 @@ export async function PUT(
           }
         });
 
-        // If no opening batch existed yet, but product had initial quantity, create it now
+        // If no opening batch existed yet, ONLY create it when explicit initial_quantity/opening_stock > 0.
+        // Never fall back to live `currentProd.quantity` (which comes from purchases/sales and would fabricate fake opening stock!).
         if (updateBatchRes.matchedCount === 0) {
           const currentProd = await productsCollection.findOne({ _id: prodObjId });
-          const initQty = Number((currentProd as any)?.initial_quantity ?? (currentProd as any)?.opening_stock ?? (currentProd as any)?.quantity) || 0;
+          const rawOpening = (currentProd as any)?.initial_quantity ?? (currentProd as any)?.opening_stock;
+          const initQty = rawOpening !== undefined && rawOpening !== null ? Number(rawOpening) || 0 : 0;
           if (initQty > 0) {
             await batchesCollection.insertOne({
               user_id: toObjectId(user.id),

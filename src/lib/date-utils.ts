@@ -339,4 +339,56 @@ export function parsePKTDateBoundary(dateStr: string | Date | null | undefined, 
   }
 }
 
+/**
+ * Combines the Pakistani (UTC+05:00) calendar day of `dateVal` with the Pakistani
+ * time-of-day of `createdAtVal`, completely independent of the host/server timezone.
+ *
+ * Prevents the +1 day shift bug on UTC servers (e.g. Vercel) where transactions created
+ * between 12:00 AM and 4:59 AM PKT (19:00–23:59 UTC) previously had their UTC hours
+ * stamped onto `dateVal` via `base.setHours(created.getHours())`, pushing them into the
+ * next PKT calendar day.
+ */
+export function combinePKTDateWithCreatedTime(
+  dateVal: string | Date | null | undefined,
+  createdAtVal?: string | Date | null | undefined
+): Date {
+  if (!dateVal && !createdAtVal) return new Date();
+
+  const dateParts = dateVal ? getPKTParts(dateVal) : null;
+  if (!dateParts) {
+    const fallback = createdAtVal ? new Date(createdAtVal as any) : new Date();
+    return isNaN(fallback.getTime()) ? new Date() : fallback;
+  }
+
+  let hours = 12;
+  let minutes = 0;
+  let seconds = 0;
+  let ms = 0;
+
+  if (createdAtVal) {
+    const createdDate = createdAtVal instanceof Date ? createdAtVal : new Date(String(createdAtVal));
+    if (!isNaN(createdDate.getTime())) {
+      const timeParts = getPKTParts(createdDate);
+      if (timeParts) {
+        hours = timeParts.hours;
+        minutes = timeParts.minutes;
+        seconds = timeParts.seconds;
+        ms = createdDate.getUTCMilliseconds();
+      }
+    }
+  }
+
+  return new Date(
+    Date.UTC(
+      dateParts.year,
+      dateParts.month - 1,
+      dateParts.day,
+      hours,
+      minutes,
+      seconds,
+      ms
+    ) - PKT_OFFSET_MS
+  );
+}
+
 

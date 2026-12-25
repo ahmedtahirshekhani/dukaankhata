@@ -424,6 +424,7 @@ export async function POST(request: Request) {
             item.cost_price = consumption.effective_unit_cost;
             item.total_cogs = consumption.total_cogs;
             item.unfulfilled_quantity = consumption.remaining_unfulfilled_qty;
+            item.unfulfilled_cost_price = consumption.remaining_unfulfilled_qty > 0 ? consumption.unfulfilled_cost_price : 0;
             item.is_oversold = consumption.remaining_unfulfilled_qty > 0;
           } else {
             const curStock = parseFloat((productDoc as any).quantity?.toString() || (productDoc as any).in_stock?.toString() || "0");

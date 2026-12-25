@@ -201,7 +201,9 @@ export function BankAccountsClient({ locale }: BankAccountsClientProps) {
   const totalPages = Math.ceil(totalCount / pageSize) || 1;
 
   const totalBankBalance = useMemo(() => {
-    return allList.reduce((sum, item) => sum + (item.currentBalance ?? item.openingBalance ?? 0), 0);
+    return allList
+      .filter((item) => item.bankName.trim().toLowerCase() !== "cash in hand")
+      .reduce((sum, item) => sum + (item.currentBalance ?? item.openingBalance ?? 0), 0);
   }, [allList]);
 
   const paginatedList = useMemo(() => {
