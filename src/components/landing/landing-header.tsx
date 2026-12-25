@@ -19,6 +19,7 @@ export function LandingHeader() {
   const navigationLinks = [
     { href: `/${locale}#features`, label: t("features") },
     { href: `/${locale}#benefits`, label: t("benefits") },
+    { href: `/${locale}/about`, label: t("about") },
     { href: `/${locale}#pricing`, label: t("pricing") },
     { href: `/${locale}#contact`, label: t("contact") },
   ];

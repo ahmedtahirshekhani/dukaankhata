@@ -16,7 +16,7 @@ export function LandingFooter() {
       { label: t("security"), href: `/${locale}#benefits` },
     ],
     [t("company")]: [
-      { label: t("about"), href: `/${locale}#benefits` },
+      { label: t("about"), href: `/${locale}/about` },
       { label: t("blog"), href: "#" },
       { label: t("contact"), href: `/${locale}#contact` },
     ],
