@@ -4,18 +4,18 @@ import Image from "next/image";
 import Link from "next/link";
 import { useLocale, useTranslations } from "next-intl";
 import {
+  CreditCard,
   MessageCircle,
   Printer,
   Receipt,
   Store,
   Users,
-  Wallet,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import KashanPhoto from "../../../public/images/team/muhammad-kashan-shekhani.jpg";
 
-const PVP_ICONS = [Store, Wallet, Users, Receipt, Printer, MessageCircle] as const;
+const PVP_ICONS = [Store, CreditCard, Users, Receipt, Printer, MessageCircle] as const;
 
 export function AboutContent() {
   const locale = useLocale();
