@@ -9,13 +9,13 @@ import {
   Receipt,
   Store,
   Users,
-  WifiOff,
+  Wallet,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import KashanPhoto from "../../../public/images/team/muhammad-kashan-shekhani.jpg";
 
-const PVP_ICONS = [Store, WifiOff, Users, Receipt, Printer, MessageCircle] as const;
+const PVP_ICONS = [Store, Wallet, Users, Receipt, Printer, MessageCircle] as const;
 
 export function AboutContent() {
   const locale = useLocale();
