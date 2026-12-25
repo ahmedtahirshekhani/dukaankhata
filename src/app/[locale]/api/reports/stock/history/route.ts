@@ -3,7 +3,7 @@ import { getCollection, COLLECTIONS, toObjectId, isValidObjectId, updateUserLast
 import { NextRequest, NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth/utils';
 import { requirePermission } from '@/lib/auth/rbac';
-import { parsePKTDateBoundary } from '@/lib/date-utils';
+import { parsePKTDateBoundary, combinePKTDateWithCreatedTime } from '@/lib/date-utils';
 
 export async function GET(request: NextRequest) {
   try {
@@ -133,19 +133,9 @@ export async function GET(request: NextRequest) {
       partyMap.set(c._id.toString(), c.name || c.company_name || "Customer");
     }
 
-    // Helper to get exact timestamp combining date and time down to seconds
+    // Helper to get exact PKT-safe timestamp combining calendar day and creation time without server TZ drift
     const getExactTimestamp = (dateVal: any, createdAtVal: any): Date => {
-      if (!dateVal && !createdAtVal) return new Date();
-      const base = dateVal ? new Date(dateVal) : new Date(createdAtVal);
-      if (isNaN(base.getTime())) return createdAtVal ? new Date(createdAtVal) : new Date();
-
-      if (createdAtVal) {
-        const created = new Date(createdAtVal);
-        if (!isNaN(created.getTime())) {
-          base.setHours(created.getHours(), created.getMinutes(), created.getSeconds(), created.getMilliseconds());
-        }
-      }
-      return base;
+      return combinePKTDateWithCreatedTime(dateVal, createdAtVal);
     };
 
     // 6. Build raw chronological movement events
@@ -222,8 +212,13 @@ export async function GET(request: NextRequest) {
 
     const openingDate = fromDate ? new Date(fromDate) : new Date(earliestTx);
 
-    // Fallback: If no opening batch was recorded, check if initial stock existed at creation
-    if (initialOpeningQty <= 0) {
+    // Fallback for legacy products only: if no opening batch AND no explicit initial_quantity/opening_stock field was saved,
+    // infer opening stock from current stock minus all recorded movements (including purchase returns).
+    const hasExplicitOpeningField =
+      (product as any).initial_quantity !== undefined && (product as any).initial_quantity !== null ||
+      (product as any).opening_stock !== undefined && (product as any).opening_stock !== null;
+
+    if (initialOpeningQty <= 0 && !openingBatch && !hasExplicitOpeningField) {
       const totalPurchased = purchaseBills.reduce((acc, b) => {
         const matched = (b.items || []).filter((it: any) => it.product_id?.toString() === productId || it.product_id?.toString() === prodObjId.toString());
         return acc + matched.reduce((mAcc: number, it: any) => mAcc + (Number(it.quantity) || 0), 0);
@@ -238,8 +233,12 @@ export async function GET(request: NextRequest) {
         const matched = (r.items || []).filter((it: any) => (it.productId || it.product_id)?.toString() === productId || (it.productId || it.product_id)?.toString() === prodObjId.toString());
         return acc + matched.reduce((mAcc: number, it: any) => mAcc + (Number(it.quantity) || 0), 0);
       }, 0);
+      const totalPurchaseReturned = purchaseReturns.reduce((acc, pr) => {
+        const matched = (pr.items || []).filter((it: any) => (it.productId || it.product_id)?.toString() === productId || (it.productId || it.product_id)?.toString() === prodObjId.toString());
+        return acc + matched.reduce((mAcc: number, it: any) => mAcc + (Number(it.quantity) || 0), 0);
+      }, 0);
       const curStockNum = Number(product.quantity || product.in_stock || 0);
-      const impliedOpening = Math.round((curStockNum - (totalPurchased + totalAdjustAdd + totalReturned - totalSold - totalAdjustReduce)) * 1000) / 1000;
+      const impliedOpening = Math.round((curStockNum - (totalPurchased + totalAdjustAdd + totalReturned - totalSold - totalAdjustReduce - totalPurchaseReturned)) * 1000) / 1000;
       if (impliedOpening > 0) {
         initialOpeningQty = impliedOpening;
       }
@@ -326,6 +325,18 @@ export async function GET(request: NextRequest) {
           });
 
           if (unfulfilledQty > 0) {
+            // Never use blended average `item.cost_price` for oversold deficit units when splits exist:
+            // use explicit unfulfilled_cost_price, else last depleted split's cost (current FIFO cost), else product master cost.
+            const lastSplitCost = Number(splits[splits.length - 1]?.cost_price) || 0;
+            const deficitUnitCost =
+              Number(it.unfulfilled_cost_price) > 0
+                ? Number(it.unfulfilled_cost_price)
+                : lastSplitCost > 0
+                ? lastSplitCost
+                : productMasterCost > 0
+                ? productMasterCost
+                : costPrice;
+
             rawMovements.push({
               id: `so-${order._id}-${it.product_id}-deficit`,
               date: d,
@@ -335,7 +346,7 @@ export async function GET(request: NextRequest) {
               inwardQty: 0,
               outwardQty: unfulfilledQty,
               unitRate: price,
-              costPrice: costPrice,
+              costPrice: deficitUnitCost,
               totalAmount: Math.round(unfulfilledQty * price * 100) / 100,
               batchNumber: "DEFICIT",
               batchSplits: [],
@@ -600,12 +611,14 @@ export async function GET(request: NextRequest) {
           effectiveRate = m.unitRate > 0 ? m.unitRate : lastKnownCost;
           lastKnownCost = effectiveRate;
           runningValuation = roundToPrecision(runningValuation + (m.inwardQty * effectiveRate), 2);
+          if (Math.abs(runningBalance) < 0.0001 && Math.abs(runningValuation) < 0.01) runningValuation = 0;
           impactFormula = `FIFO Inward: ${m.inwardQty} units @ ${effectiveRate}`;
         } else if (m.type === "adjustment_add") {
           runningBalance = roundToPrecision(runningBalance + m.inwardQty, 3);
           effectiveRate = m.costPrice > 0 ? m.costPrice : lastKnownCost;
           lastKnownCost = effectiveRate;
           runningValuation = roundToPrecision(runningValuation + (m.inwardQty * effectiveRate), 2);
+          if (Math.abs(runningBalance) < 0.0001 && Math.abs(runningValuation) < 0.01) runningValuation = 0;
           impactFormula = `Adj (+): Added ${m.inwardQty} units @ ${effectiveRate}`;
         } else if (m.type === "sale_return") {
           runningBalance = roundToPrecision(runningBalance + m.inwardQty, 3);
@@ -614,30 +627,28 @@ export async function GET(request: NextRequest) {
           m.costPrice = effectiveRate;
           m.totalAmount = roundToPrecision(m.inwardQty * effectiveRate, 2);
           runningValuation = roundToPrecision(runningValuation + (m.inwardQty * effectiveRate), 2);
+          if (Math.abs(runningBalance) < 0.0001 && Math.abs(runningValuation) < 0.01) runningValuation = 0;
           impactFormula = `Sale Return (${m.inwardQty} units) returned to inventory @ ${effectiveRate}`;
         } else if (m.type === "sale") {
           runningBalance = roundToPrecision(runningBalance - m.outwardQty, 3);
           effectiveRate = m.costPrice > 0 ? m.costPrice : lastKnownCost;
           cogs = roundToPrecision(m.outwardQty * effectiveRate, 2);
-          runningValuation = runningBalance > 0
-            ? Math.max(0, roundToPrecision(runningValuation - cogs, 2))
-            : roundToPrecision(runningBalance * effectiveRate, 2);
+          runningValuation = roundToPrecision(runningValuation - cogs, 2);
+          if (Math.abs(runningBalance) < 0.0001 && Math.abs(runningValuation) < 0.01) runningValuation = 0;
           impactFormula = `FIFO Depleted: ${m.outwardQty} units @ ${effectiveRate} (COGS: ${cogs})`;
         } else if (m.type === "adjustment_reduce") {
           runningBalance = roundToPrecision(runningBalance - m.outwardQty, 3);
           effectiveRate = m.costPrice > 0 ? m.costPrice : lastKnownCost;
           cogs = roundToPrecision(m.outwardQty * effectiveRate, 2);
-          runningValuation = runningBalance > 0
-            ? Math.max(0, roundToPrecision(runningValuation - cogs, 2))
-            : roundToPrecision(runningBalance * effectiveRate, 2);
+          runningValuation = roundToPrecision(runningValuation - cogs, 2);
+          if (Math.abs(runningBalance) < 0.0001 && Math.abs(runningValuation) < 0.01) runningValuation = 0;
           impactFormula = `Adj (-): Reduced ${m.outwardQty} units @ ${effectiveRate} (COGS: ${cogs})`;
         } else if (m.type === "purchase_return") {
           runningBalance = roundToPrecision(runningBalance - m.outwardQty, 3);
           effectiveRate = m.costPrice > 0 ? m.costPrice : lastKnownCost;
           cogs = roundToPrecision(m.outwardQty * effectiveRate, 2);
-          runningValuation = runningBalance > 0
-            ? Math.max(0, roundToPrecision(runningValuation - cogs, 2))
-            : roundToPrecision(runningBalance * effectiveRate, 2);
+          runningValuation = roundToPrecision(runningValuation - cogs, 2);
+          if (Math.abs(runningBalance) < 0.0001 && Math.abs(runningValuation) < 0.01) runningValuation = 0;
           impactFormula = `Purchase Return: Returned ${m.outwardQty} units @ ${effectiveRate}`;
         }
 

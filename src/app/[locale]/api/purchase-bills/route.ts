@@ -589,6 +589,14 @@ export async function PUT(request: Request) {
 
     const productsCollection = await getCollection(COLLECTIONS.PRODUCTS);
 
+    // Collect product IDs in the incoming updated bill so we only resequence them once (in applyPurchaseInwardServer),
+    // while any product removed from the bill still gets resequenced inside reversePurchaseInwardServer.
+    const incomingProductIds = new Set<string>(
+      (Array.isArray(items) ? items : oldBill.items || [])
+        .map((it: any) => it?.product_id?.toString())
+        .filter((pid: any): pid is string => Boolean(pid))
+    );
+
     // Revert stock and batches of old items
     const { reversePurchaseInwardServer, applyPurchaseInwardServer } = await import("@/lib/inventory/valuation-engine");
     if (oldBill.items && oldBill.items.length > 0) {
@@ -596,6 +604,7 @@ export async function PUT(request: Request) {
         userId: user.id,
         billId: billObjId.toString(),
         items: oldBill.items,
+        skipResequenceProductIds: incomingProductIds,
       });
     }
 

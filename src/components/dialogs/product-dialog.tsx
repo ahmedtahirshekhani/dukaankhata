@@ -305,22 +305,27 @@ export function ProductDialog({
               });
             }
           }
-        } else if (Number((selectedProduct as any).initial_quantity || (selectedProduct as any).opening_stock || selectedProduct.quantity) > 0) {
-          const openingQty = Number((selectedProduct as any).initial_quantity || (selectedProduct as any).opening_stock || selectedProduct.quantity);
-          await db.inventory_batches.put({
-            id: `batch_opening_${prodIdStr}`,
-            product_id: prodIdStr,
-            source_type: "opening_stock",
-            source_id: prodIdStr,
-            batch_number: "OPENING",
-            initial_quantity: openingQty,
-            remaining_quantity: openingQty,
-            cost_price: newCostPrice,
-            status: "active",
-            batch_date: (selectedProduct as any).created_at || new Date().toISOString(),
-            created_at: (selectedProduct as any).created_at || new Date().toISOString(),
-            updated_at: new Date().toISOString(),
-          });
+        } else {
+          // Only create a missing OPENING batch if explicit initial_quantity/opening_stock > 0.
+          // Never use `||` with `selectedProduct.quantity` (0 is falsy and would fabricate fake opening stock!).
+          const rawOpening = (selectedProduct as any).initial_quantity ?? (selectedProduct as any).opening_stock;
+          const openingQty = rawOpening !== undefined && rawOpening !== null ? Number(rawOpening) || 0 : 0;
+          if (openingQty > 0) {
+            await db.inventory_batches.put({
+              id: `batch_opening_${prodIdStr}`,
+              product_id: prodIdStr,
+              source_type: "opening_stock",
+              source_id: prodIdStr,
+              batch_number: "OPENING",
+              initial_quantity: openingQty,
+              remaining_quantity: openingQty,
+              cost_price: newCostPrice,
+              status: "active",
+              batch_date: (selectedProduct as any).created_at || new Date().toISOString(),
+              created_at: (selectedProduct as any).created_at || new Date().toISOString(),
+              updated_at: new Date().toISOString(),
+            });
+          }
         }
       }
 
