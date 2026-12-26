@@ -25,7 +25,7 @@ import {
   Receipt,
 } from "lucide-react";
 import { exportProfitabilityToExcel } from "@/lib/excel";
-import { formatCurrency, formatStatementDate, cn } from "@/lib/utils";
+import { capitalizeShopName, formatCurrency, formatStatementDate, cn } from "@/lib/utils";
 import { toHTMLDateString, getDaysAgoHTMLDate, getTodayHTMLDate } from "@/lib/date-utils";
 import { ProfitabilityExpense } from "@/types/reports";
 import { ReportDatePresets, getPresetDateRange } from "@/components/reports/report-date-presets";
@@ -101,7 +101,7 @@ export default function ProfitabilityReportPage() {
         if (res.ok) {
           const data = await res.json();
           setBranding({
-            name: data.companyName || "",
+            name: capitalizeShopName(data.companyName || ""),
             address: data.companyAddress || "",
             phone: data.companyPhone || "",
             email: data.companyEmail || "",

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
 import { getCollection, COLLECTIONS } from "@/lib/db/mongodb";
+import { capitalizeShopName } from "@/lib/utils";
 
 export async function POST(request: NextRequest) {
   try {
@@ -22,6 +23,8 @@ export async function POST(request: NextRequest) {
         { status: 400 },
       );
     }
+
+    const shopName = capitalizeShopName(String(companyName).trim());
 
     const countryCode = String(phoneCountryCode || "+92").trim();
     if (!/^\+\d{1,4}$/.test(countryCode)) {
@@ -108,7 +111,7 @@ export async function POST(request: NextRequest) {
       const shopsCollection = await getCollection(COLLECTIONS.SHOPS);
       await shopsCollection.insertOne({
         _id: result.insertedId,
-        name: companyName,
+        name: shopName,
         owner_user_id: result.insertedId,
         created_at: new Date(),
         updated_at: new Date(),
@@ -124,7 +127,7 @@ export async function POST(request: NextRequest) {
         name: "Cash Sale",
         type: "cash",
         user_id: newUser?._id,
-        company_name: companyName,
+        company_name: shopName,
         created_at: new Date(),
         updated_at: new Date(),
         is_default: true,
@@ -209,7 +212,7 @@ export async function POST(request: NextRequest) {
           id: newUser?._id.toString(),
           email: newUser?.email,
           name: newUser?.name,
-          companyName: companyName,
+          companyName: shopName,
           phone: newUser?.phone,
         },
       },

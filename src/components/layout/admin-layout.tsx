@@ -57,7 +57,7 @@ import { toast } from "sonner";
 import { proAccessPaymentInfo } from "@/lib/contact-info";
 import { QuickActions } from "@/components/layout/quick-actions";
 import { Skeleton } from "@/components/ui/skeleton";
-import { cn } from "@/lib/utils";
+import { capitalizeShopName, cn } from "@/lib/utils";
 
 // useSearchParams() opts the whole route out of static prerendering unless
 // isolated behind its own Suspense boundary — without this, every page that
@@ -223,9 +223,9 @@ export function AdminLayout({ children, isInitialSyncing = false }: { children: 
     if (user?.id) {
       const cachedCompanyName = typeof window !== "undefined" ? localStorage.getItem(`companyName_${user.id}`) : null;
       if (cachedCompanyName) {
-        setCompanyName(cachedCompanyName);
+        setCompanyName(capitalizeShopName(cachedCompanyName));
       } else if (user?.company) {
-        setCompanyName(user.company);
+        setCompanyName(capitalizeShopName(user.company));
       }
     }
   }, [user]);
@@ -256,7 +256,7 @@ export function AdminLayout({ children, isInitialSyncing = false }: { children: 
     const handleCompanyDetailsUpdate = (event: CustomEvent) => {
       const { companyName: updatedName } = event.detail;
       if (updatedName) {
-        setCompanyName(updatedName);
+        setCompanyName(capitalizeShopName(updatedName));
       }
     };
 

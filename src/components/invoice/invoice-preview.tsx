@@ -7,7 +7,7 @@ import {
   calculateDiscountValue,
   calculateLineTotal,
 } from "@/lib/invoice/calculations";
-import { formatCurrencyString } from "@/lib/utils";
+import { capitalizeShopName, formatCurrencyString } from "@/lib/utils";
 import { formatUomDisplay, getUomShortcut } from "@/lib/uom";
 
 export interface InvoiceProduct {
@@ -121,7 +121,7 @@ export const InvoicePreview = forwardRef<HTMLDivElement, InvoicePreviewProps>(
       signatureImage,
       includeSignature = true,
       requestCustomerSignature = false,
-      companyName,
+      companyName: rawCompanyName,
       companyAddress,
       companyPhone,
       companyEmail,
@@ -131,6 +131,7 @@ export const InvoicePreview = forwardRef<HTMLDivElement, InvoicePreviewProps>(
     },
     ref,
   ) => {
+    const companyName = capitalizeShopName(rawCompanyName);
     const t = useTranslations("invoice");
     const remainingBalance = Math.max(0, total - paidAmount);
     const isThermal = isThermalPrintFormat(printFormat);

@@ -31,6 +31,7 @@ import { toast } from "sonner";
 import { db } from "@/lib/db/offline-db";
 import { getTodayHTMLDate, toHTMLDateString } from "@/lib/date-utils";
 import { getPaymentSplits } from "@/lib/payment-methods/payment-splits";
+import { capitalizeShopName } from "@/lib/utils";
 import { useOfflinePaymentMethods } from "@/lib/hooks/useOfflineData";
 
 export const normalizeWhatsAppNumber = (phone?: string) => {
@@ -409,7 +410,7 @@ export function InvoicePreviewDialog({
   const invoiceRef = useRef<HTMLDivElement | null>(null);
   const isCreatingRef = useRef(false);
   const [companyLogo, setCompanyLogo] = useState<string | null>(null);
-  const [companyName, setCompanyName] = useState<string>(initialCompanyName || "");
+  const [companyName, setCompanyName] = useState<string>(capitalizeShopName(initialCompanyName || ""));
   const [companyAddress, setCompanyAddress] = useState<string>(initialCompanyAddress || "");
   const [companyPhone, setCompanyPhone] = useState<string>(initialCompanyPhone || "");
   const [companyEmail, setCompanyEmail] = useState<string>(initialCompanyEmail || "");
@@ -519,7 +520,7 @@ export function InvoicePreviewDialog({
       if (cachedLogo) setCompanyLogo(cachedLogo);
       if (cachedSignature) setSignatureImage(cachedSignature);
       if (cachedAddress) setCompanyAddress(cachedAddress);
-      if (cachedName) setCompanyName(cachedName);
+      if (cachedName) setCompanyName(capitalizeShopName(cachedName));
       if (cachedPhone) setCompanyPhone(cachedPhone);
       if (cachedEmail) setCompanyEmail(cachedEmail);
 
@@ -544,7 +545,7 @@ export function InvoicePreviewDialog({
               companyLogo: payload.companyLogo || null,
               signatureImage: payload.signatureImage || null,
               companyAddress: payload.companyAddress || "",
-              companyName: payload.companyName || "",
+              companyName: capitalizeShopName(payload.companyName || ""),
               companyPhone: payload.companyPhone || "",
               companyEmail: payload.companyEmail || "",
             };
@@ -560,7 +561,7 @@ export function InvoicePreviewDialog({
       const logo = data.companyLogo || null;
       const sig = data.signatureImage || null;
       const addr = data.companyAddress || "";
-      const name = data.companyName || "";
+      const name = capitalizeShopName(data.companyName || "");
       const phone = data.companyPhone || "";
       const email = data.companyEmail || "";
 
@@ -568,7 +569,7 @@ export function InvoicePreviewDialog({
       setCompanyLogo(logo);
       setSignatureImage(sig);
       setCompanyAddress(addr || initialCompanyAddress || "");
-      setCompanyName(name || initialCompanyName || "");
+      setCompanyName(name || capitalizeShopName(initialCompanyName || ""));
       setCompanyPhone(phone || initialCompanyPhone || "");
       setCompanyEmail(email || initialCompanyEmail || "");
 

@@ -3,7 +3,7 @@ import { getCurrentUser } from "@/lib/auth/utils";
 import { requirePermission } from "@/lib/auth/rbac";
 import { getCollection, COLLECTIONS } from "@/lib/db/mongodb";
 import { toObjectId } from "@/lib/db/mongodb";
-import { getAppUrl } from "@/lib/utils";
+import { capitalizeShopName, getAppUrl } from "@/lib/utils";
 import crypto from "crypto";
 import nodemailer from "nodemailer";
 
@@ -149,7 +149,7 @@ export async function POST(req: Request) {
     const locale = reqUrl.pathname.split('/')[1] || 'en';
     const baseUrl = getAppUrl(req);
     const inviteLink = `${baseUrl}/${locale}/invite?token=${token}`;
-    const shopName = user.company || "A shop";
+    const shopName = capitalizeShopName(user.company) || "A shop";
 
     const mailOptions = {
       from: MAIL_FROM,

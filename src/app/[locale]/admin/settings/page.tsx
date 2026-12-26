@@ -27,6 +27,7 @@ import {
 import { AlertCircle, ExternalLink, FileText, Loader2 } from "lucide-react";
 import Link from "next/link";
 import { Switch } from "@/components/ui/switch";
+import { capitalizeShopName } from "@/lib/utils";
 
 export default function SettingsPage({
   params,
@@ -68,10 +69,10 @@ export default function SettingsPage({
         ? localStorage.getItem(`companyName_${wsId}`)
         : null;
 
-    const defaultCompanyName = user.company || cachedCompanyName || "";
+    const defaultCompanyName = capitalizeShopName(user.company || cachedCompanyName || "");
 
-    if (typeof window !== "undefined" && user.company) {
-      localStorage.setItem(`companyName_${wsId}`, user.company);
+    if (typeof window !== "undefined" && defaultCompanyName) {
+      localStorage.setItem(`companyName_${wsId}`, defaultCompanyName);
     }
 
     setFormData({
@@ -151,7 +152,7 @@ export default function SettingsPage({
     setFormDirty(true);
     setFormData((prev) => ({
       ...prev,
-      [name]: value,
+      [name]: name === "company" ? capitalizeShopName(value) : value,
     }));
   };
 
@@ -160,12 +161,13 @@ export default function SettingsPage({
     setIsSaving(true);
 
     try {
+      const formattedCompany = capitalizeShopName(formData.company);
       const res = await fetch(`/${params.locale}/api/users/profile`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name: formData.name,
-          company: formData.company,
+          company: formattedCompany,
         }),
       });
       const data = await res.json();
@@ -178,7 +180,7 @@ export default function SettingsPage({
         await fetch(`/${params.locale}/api/configuration/assets`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ companyName: formData.company }),
+          body: JSON.stringify({ companyName: formattedCompany }),
         });
       } catch (err) {
         console.error("Failed to sync configuration assets", err);
@@ -186,19 +188,19 @@ export default function SettingsPage({
 
       // Update localStorage and dispatch event for UI sync
       const wsId = user?.id || "";
-      if (formData.company) {
-        localStorage.setItem(`companyName_${wsId}`, formData.company);
+      if (formattedCompany) {
+        localStorage.setItem(`companyName_${wsId}`, formattedCompany);
       } else {
         localStorage.removeItem(`companyName_${wsId}`);
       }
       window.dispatchEvent(
         new CustomEvent("companyDetailsUpdated", {
-          detail: { companyName: formData.company },
+          detail: { companyName: formattedCompany },
         }),
       );
       window.dispatchEvent(
         new CustomEvent("profileDetailsUpdated", {
-          detail: { name: formData.name, companyName: formData.company },
+          detail: { name: formData.name, companyName: formattedCompany },
         }),
       );
 

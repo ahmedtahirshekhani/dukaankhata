@@ -3,6 +3,7 @@ import { getCollection, COLLECTIONS, toObjectId } from "@/lib/db/mongodb";
 import { baileysEngine } from "@/lib/whatsapp/baileys-engine";
 import { getCurrentUser } from "@/lib/auth/utils";
 import { compileReminderMessage, DEFAULT_REMINDER_TEMPLATE } from "@/lib/whatsapp/template-utils";
+import { capitalizeShopName } from "@/lib/utils";
 
 export async function POST(req: NextRequest) {
   let forceSend = true; // Default manual POST triggers to force send for easy testing
@@ -145,7 +146,7 @@ async function handleRemindersDispatch(req: NextRequest, forceSend: boolean) {
 
       // Check shop metadata
       const shop = await shopsCol.findOne({ _id: session.shop_id });
-      const shopName = shop?.name || session.company_name || "Hamari Dukaan";
+      const shopName = capitalizeShopName(shop?.name || session.company_name) || "Hamari Dukaan";
 
       const shopObjId = toObjectId(shopId);
       const shopStr = shopId;

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { getCollection, COLLECTIONS, toObjectId, setLastUpdated } from "@/lib/db/mongodb";
 import { requirePermission } from "@/lib/auth/rbac";
+import { capitalizeShopName } from "@/lib/utils";
 
 export async function GET() {
   try {
@@ -22,7 +23,7 @@ export async function GET() {
     
     return NextResponse.json({
       ok: true,
-      companyName: shop?.name || null,
+      companyName: shop?.name ? capitalizeShopName(shop.name) : null,
       companyAddress: shop?.company_address || null,
       companyPhone: shop?.company_phone || null,
       companyEmail: shop?.company_email || null,
@@ -49,7 +50,7 @@ export async function POST(req: NextRequest) {
     const { companyName, companyAddress, companyPhone, companyEmail, companyLogo, signatureImage } = body || {};
 
     const additionalUpdate: Record<string, any> = {};
-    if (typeof companyName === "string") additionalUpdate.name = companyName.trim();
+    if (typeof companyName === "string") additionalUpdate.name = capitalizeShopName(companyName.trim());
     if (typeof companyAddress === "string") additionalUpdate.company_address = companyAddress.trim();
     if (typeof companyPhone === "string") additionalUpdate.company_phone = companyPhone.trim();
     if (typeof companyEmail === "string") additionalUpdate.company_email = companyEmail.trim();

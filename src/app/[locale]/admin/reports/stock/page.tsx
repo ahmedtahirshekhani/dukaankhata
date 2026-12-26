@@ -30,7 +30,7 @@ import { Badge } from "@/components/ui/badge";
 import { useDebounce } from "@/hooks/use-debounce";
 import { exportStockReportToExcel } from "@/lib/excel";
 import { useCategories, useBranches } from "@/components/products/use-products-data";
-import { formatCurrency } from "@/lib/utils";
+import { capitalizeShopName, formatCurrency } from "@/lib/utils";
 import { StockProduct, StockSummary } from "@/types/reports";
 import {
   ReportPdfHeader,
@@ -106,7 +106,7 @@ export default function StockReportPage() {
         if (res.ok) {
           const data = await res.json();
           setBranding({
-            name: data.companyName || "",
+            name: capitalizeShopName(data.companyName || ""),
             address: data.companyAddress || "",
             phone: data.companyPhone || "",
             email: data.companyEmail || "",

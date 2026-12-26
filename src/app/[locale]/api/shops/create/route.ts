@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCollection, COLLECTIONS, toObjectId } from "@/lib/db/mongodb";
 import { getCurrentUser } from "@/lib/auth/utils";
+import { capitalizeShopName } from "@/lib/utils";
 
 export async function POST(request: NextRequest) {
   try {
@@ -17,13 +18,15 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Shop name is required" }, { status: 400 });
     }
 
+    const shopName = capitalizeShopName(name.trim());
+
     const shopsCollection = await getCollection(COLLECTIONS.SHOPS);
     
     // Create new shop
     // The shop must be owned by the REAL user creating it, not the current active workspace (user.id)
     const realUserId = (user as any).real_user_id || user.id;
     const result = await shopsCollection.insertOne({
-      name: name.trim(),
+      name: shopName,
       owner_user_id: toObjectId(realUserId),
       created_at: new Date(),
       updated_at: new Date(),
@@ -41,7 +44,7 @@ export async function POST(request: NextRequest) {
         type: "cash",
         user_id: result.insertedId, // Must be the new shop ID!
         owner_id: result.insertedId, // Legacy backward compatibility
-        company_name: name.trim(),
+        company_name: shopName,
         created_at: new Date(),
         updated_at: new Date(),
         is_default: true,
@@ -123,7 +126,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({
       success: true,
       shopId: result.insertedId.toString(),
-      name: name.trim()
+      name: shopName
     });
 
   } catch (error: any) {

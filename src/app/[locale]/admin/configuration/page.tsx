@@ -29,7 +29,7 @@ import { AlertCircle, Loader2, Layers, Home, Lock, AlertTriangle } from "lucide-
 import { PageHeader } from "@/components/layout/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
-import { cn } from "@/lib/utils";
+import { capitalizeShopName, cn } from "@/lib/utils";
 
 export default function ConfigurationPage({
   params,
@@ -108,7 +108,7 @@ export default function ConfigurationPage({
           const wsId = (session?.user as any)?.id || "";
 
           // Pre-fill from local storage to allow offline viewing immediately
-          setCompanyName(localStorage.getItem(`companyName_${wsId}`) || (session?.user as any)?.company || "");
+          setCompanyName(capitalizeShopName(localStorage.getItem(`companyName_${wsId}`) || (session?.user as any)?.company || ""));
           setCompanyAddress(localStorage.getItem(`companyAddress_${wsId}`) || "");
           setCompanyPhone(localStorage.getItem(`companyPhone_${wsId}`) || "");
           setCompanyEmail(localStorage.getItem(`companyEmail_${wsId}`) || "");
@@ -130,7 +130,7 @@ export default function ConfigurationPage({
             const savedCompanyPhone = data.companyPhone || localStorage.getItem(`companyPhone_${wsId}`) || "";
             const savedCompanyEmail = data.companyEmail || localStorage.getItem(`companyEmail_${wsId}`) || "";
 
-            setCompanyName(savedCompanyName);
+            setCompanyName(capitalizeShopName(savedCompanyName));
             setCompanyAddress(savedCompanyAddress as string);
             setCompanyPhone(savedCompanyPhone as string);
             setCompanyEmail(savedCompanyEmail as string);
@@ -380,9 +380,13 @@ export default function ConfigurationPage({
     setMessage("");
     try {
       const wsId = (session?.user as any)?.id || "";
+      const formattedCompanyName = capitalizeShopName(companyName);
+      if (formattedCompanyName !== companyName) {
+        setCompanyName(formattedCompanyName);
+      }
       // Update localStorage so invoice and other components can use cached values immediately
-      if (companyName) {
-        localStorage.setItem(`companyName_${wsId}`, companyName);
+      if (formattedCompanyName) {
+        localStorage.setItem(`companyName_${wsId}`, formattedCompanyName);
       } else {
         localStorage.removeItem(`companyName_${wsId}`);
       }
@@ -420,7 +424,7 @@ export default function ConfigurationPage({
         collection: 'configurations', // Using a generic collection name for UI purposes
         method: 'POST',
         url: `/${params.locale}/api/configuration/assets`,
-        data: { companyName, companyAddress, companyPhone, companyEmail, companyLogo, signatureImage },
+        data: { companyName: formattedCompanyName, companyAddress, companyPhone, companyEmail, companyLogo, signatureImage },
         status: 'pending',
         timestamp: new Date().toISOString()
       });
@@ -430,12 +434,12 @@ export default function ConfigurationPage({
       // Dispatch custom event to update UI across all components
       window.dispatchEvent(
         new CustomEvent("companyDetailsUpdated", {
-          detail: { companyName, companyAddress, companyPhone, companyEmail, companyLogo, signatureImage },
+          detail: { companyName: formattedCompanyName, companyAddress, companyPhone, companyEmail, companyLogo, signatureImage },
         }),
       );
       window.dispatchEvent(
         new CustomEvent("profileDetailsUpdated", {
-          detail: { companyName },
+          detail: { companyName: formattedCompanyName },
         }),
       );
 
@@ -764,7 +768,7 @@ export default function ConfigurationPage({
                               type="text"
                               placeholder={t("enterCompanyName")}
                               value={companyName}
-                              onChange={(e) => setCompanyName(e.target.value)}
+                              onChange={(e) => setCompanyName(capitalizeShopName(e.target.value))}
                               className="h-10 text-sm"
                             />
                           </div>

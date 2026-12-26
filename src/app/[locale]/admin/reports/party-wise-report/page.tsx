@@ -47,7 +47,7 @@ import {
   type ReportPdfMetaItem,
 } from "@/components/reports/report-pdf-header";
 import { PdfTable, type PdfTableColumn } from "@/components/reports/pdf-table";
-import { formatCurrency, formatStatementDate, cn } from "@/lib/utils";
+import { capitalizeShopName, formatCurrency, formatStatementDate, cn } from "@/lib/utils";
 import { toHTMLDateString, getDaysAgoHTMLDate, getTodayHTMLDate, safeDate, formatPakistaniDateTime, parsePKTDateBoundary } from "@/lib/date-utils";
 import { useDebounce } from "@/hooks/use-debounce";
 import { usePermissions } from "@/hooks/use-permissions";
@@ -145,7 +145,7 @@ export default function PartyWiseReportPage() {
         if (res.ok) {
           const bData = await res.json();
           setBranding({
-            name: bData.companyName || "",
+            name: capitalizeShopName(bData.companyName || ""),
             address: bData.companyAddress || "",
             phone: bData.companyPhone || "",
             email: bData.companyEmail || "",

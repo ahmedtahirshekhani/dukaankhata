@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useTranslations } from "next-intl";
-import { formatCurrency, formatStatementDate, cn } from "@/lib/utils";
+import { capitalizeShopName, formatCurrency, formatStatementDate, cn } from "@/lib/utils";
 import { getDaysAgoHTMLDate, getTodayHTMLDate, parsePKTDateBoundary, toHTMLDateString } from "@/lib/date-utils";
 import { db } from "@/lib/db/offline-db";
 import { getAmountPaidByMethod } from "@/lib/payment-methods/payment-splits";
@@ -84,7 +84,7 @@ export function BankAccountStatementModal({
         if (res.ok) {
           const data = await res.json();
           setBranding({
-            name: data.companyName || "",
+            name: capitalizeShopName(data.companyName || ""),
             address: data.companyAddress || "",
             phone: data.companyPhone || "",
             email: data.companyEmail || "",

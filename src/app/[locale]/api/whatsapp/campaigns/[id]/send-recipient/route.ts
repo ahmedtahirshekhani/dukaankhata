@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getCollection, COLLECTIONS, toObjectId } from "@/lib/db/mongodb";
 import { getCurrentUser } from "@/lib/auth/utils";
 import { baileysEngine } from "@/lib/whatsapp/baileys-engine";
+import { capitalizeShopName } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60; // Allow sufficient time for Baileys typing simulation and socket dispatch
@@ -92,7 +93,7 @@ export async function POST(
 
     // 2. Fetch shop metadata for template variable replacement
     const shopDoc = await shopsCol.findOne({ _id: toObjectId(shopId) });
-    const shopName = shopDoc?.name || "Hamari Dukaan";
+    const shopName = capitalizeShopName(shopDoc?.name) || "Hamari Dukaan";
 
     // 3. Interpolate variables into message text
     const todayFormatted = new Intl.DateTimeFormat("en-GB", {

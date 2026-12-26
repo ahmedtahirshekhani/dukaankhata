@@ -3,6 +3,7 @@ import Credentials from "next-auth/providers/credentials";
 import bcrypt from "bcryptjs";
 import { getCollection, COLLECTIONS, toObjectId } from "@/lib/db/mongodb";
 import { getUserLatestSubscription } from "@/lib/db/subscription";
+import { capitalizeShopName } from "@/lib/utils";
 
 // Determine session max age in seconds from environment variable, defaulting to 30 days
 const SESSION_MAX_AGE_DAYS = Number(process.env.SESSION_MAX_AGE_DAYS) || 30;
@@ -71,7 +72,7 @@ export const authOptions = {
             id: userData._id.toString(),
             email: userData.email,
             name: userData.name,
-            company: userData.company_name,
+            company: capitalizeShopName(userData.company_name),
             legacy_role: userData.role,
             legacy_owner_id: userData.owner_id ? userData.owner_id.toString() : null
           };
@@ -128,7 +129,7 @@ export const authOptions = {
 
             // On-the-fly migration for existing users
             if (ownedShops.length === 0 && (dbUser.role !== "staff" || dbUser.company_name)) {
-              const shopName = dbUser.company_name || `${dbUser.name}'s Shop`;
+              const shopName = capitalizeShopName(dbUser.company_name || `${dbUser.name}'s Shop`);
               try {
                 await shopsCollection.insertOne({
                   _id: dbUser._id,
@@ -151,7 +152,7 @@ export const authOptions = {
               workspaces.push({
                 id: shop._id.toString(),
                 type: "owner",
-                name: shop.name,
+                name: capitalizeShopName(shop.name),
                 owner_user_id: shop.owner_user_id ? shop.owner_user_id.toString() : dbUser._id.toString()
               });
             }
@@ -177,7 +178,7 @@ export const authOptions = {
                   workspaces.push({
                     id: sId,
                     type: "staff",
-                    name: shopDoc.name,
+                    name: capitalizeShopName(shopDoc.name),
                     owner_user_id: shopDoc.owner_user_id ? shopDoc.owner_user_id.toString() : shopDoc._id.toString()
                   });
                 }
