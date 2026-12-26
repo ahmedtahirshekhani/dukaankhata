@@ -2,7 +2,7 @@
 
 export const dynamic = "force-dynamic";
 
-import React, { useRef, useState, useEffect } from "react";
+import React, { useRef, useState, useEffect, useMemo } from "react";
 import { useTranslations, useLocale } from "next-intl";
 import { useSession } from "next-auth/react";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -35,10 +35,20 @@ import { ErrorDialog } from "@/components/dialogs/error-dialog";
 import { PartyDropdown } from "@/components/dropdown/party-dropdown";
 import { calculateLineTotal } from "@/lib/invoice/calculations";
 import { XIcon, Loader2Icon, ArrowLeftIcon } from "lucide-react";
-import { PaymentMethodDropdown } from "@/components/dropdown/payment-method-dropdown";
+import {
+  InvoicePaymentLines,
+  createPaymentLine,
+  type InvoicePaymentLine,
+} from "@/components/invoice/invoice-payment-lines";
 import { db } from "@/lib/db/offline-db";
+import {
+  buildStoredOrderPayment,
+  getPaymentSplits,
+  toClientPaymentPayload,
+} from "@/lib/payment-methods/payment-splits";
 import { SyncEngine } from "@/lib/sync/sync-engine";
 import { updateOfflinePartyBalance } from "@/lib/ledger/offline-ledger";
+import { useOfflinePaymentMethods } from "@/lib/hooks/useOfflineData";
 import { generateReferenceNumber, setDateToCurrentTime } from "@/lib/utils";
 
 import { DatePicker } from "@/components/ui/date-picker";
@@ -90,6 +100,7 @@ export default function NewInvoicePage() {
   const locale = useLocale();
 
   const { data: session } = useSession();
+  const paymentMethods = useOfflinePaymentMethods() || [];
   const [selectedProducts, setSelectedProducts] = useState<POSProduct[]>([]);
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(
     null,
@@ -136,14 +147,16 @@ export default function NewInvoicePage() {
     paidAmount: number;
     paidDate: string | null;
     noPaymentAtAll: boolean;
+    paymentSplits?: { method: string; amount: number; methodName?: string }[];
     companyName: string;
     customerNotes: string;
   } | null>(null);
   const [isSendingWhatsApp, setIsSendingWhatsApp] = useState(false);
   const invoiceShareRef = useRef<HTMLDivElement | null>(null);
 
-  const [paymentAmount, setPaymentAmount] = useState<number | "">("");
-  const [paymentMethod, setPaymentMethod] = useState("");
+  const [paymentLines, setPaymentLines] = useState<InvoicePaymentLine[]>([
+    createPaymentLine({ key: "pay_1" }),
+  ]);
   const [orderSaved, setOrderSaved] = useState(false);
 
   const isCashSale = selectedCustomer?.name?.toLowerCase()?.includes("cash") || selectedCustomer?.type === "cash";
@@ -277,8 +290,18 @@ export default function NewInvoicePage() {
             if (order.customer_notes) setCustomerNotes(order.customer_notes);
 
             if (order.payment && !order.payment.no_payment_at_all) {
-              setPaymentMethod(order.payment.method || "");
-              setPaymentAmount(order.payment.paid_amount || 0);
+              const splits = getPaymentSplits(order);
+              if (splits.length > 0) {
+                setPaymentLines(
+                  splits.map((split, index) =>
+                    createPaymentLine({
+                      key: `pay_edit_${index}`,
+                      method: split.method,
+                      amount: split.amount,
+                    }),
+                  ),
+                );
+              }
             }
           }
         } catch (error) {
@@ -316,8 +339,7 @@ export default function NewInvoicePage() {
     setOverallDiscountType("value");
     setShippingCharges(0);
     setCustomerNotes("");
-    setPaymentAmount("");
-    setPaymentMethod("");
+    setPaymentLines([createPaymentLine({ key: "pay_1" })]);
     setSaveError("");
     setCreatedOrderShareData(null);
   };
@@ -607,6 +629,31 @@ export default function NewInvoicePage() {
     chargesTotal,
   );
 
+  const paymentSplits = useMemo(() => {
+    return paymentLines
+      .map((line, index) => {
+        const enteredAmount = line.amount === "" ? 0 : Number(line.amount) || 0;
+        const amount =
+          isCashSale &&
+          paymentLines.length === 1 &&
+          index === 0 &&
+          line.amount === ""
+            ? Math.floor(finalTotal)
+            : enteredAmount;
+
+        return {
+          method: line.method,
+          amount,
+        };
+      })
+      .filter((line) => line.amount > 0);
+  }, [finalTotal, isCashSale, paymentLines]);
+
+  const receivedAmount = useMemo(
+    () => paymentSplits.reduce((sum, split) => sum + split.amount, 0),
+    [paymentSplits],
+  );
+
   const handleSaveOrder = async () => {
     if (!selectedCustomer || selectedProducts.length === 0) {
       setSaveError(t("selectPartyAndItemsError"));
@@ -614,17 +661,15 @@ export default function NewInvoicePage() {
       return;
     }
 
-    if (!isCashSale && paymentAmount !== "" && paymentAmount > 0) {
-      if (paymentAmount > Math.floor(finalTotal)) {
-        setSaveError(t("paymentGreaterError") || "Payment cannot be greater than Total Amount");
-        setShowSaveErrorDialog(true);
-        return;
-      }
-      if (!paymentMethod) {
-        setSaveError(t("paymentMethodRequired") || "Payment Method is required");
-        setShowSaveErrorDialog(true);
-        return;
-      }
+    if (receivedAmount > Math.floor(finalTotal)) {
+      setSaveError(t("paymentGreaterError") || "Payment cannot be greater than Total Amount");
+      setShowSaveErrorDialog(true);
+      return;
+    }
+    if (receivedAmount > 0 && paymentSplits.some((split) => !split.method)) {
+      setSaveError(t("paymentMethodRequired") || "Payment Method is required");
+      setShowSaveErrorDialog(true);
+      return;
     }
 
     setSaveError("");
@@ -693,22 +738,18 @@ export default function NewInvoicePage() {
 
   const executeCreateOrder = async () => {
     const saleDateISO = toSafeISOString(selectedDate);
-    if (isCashSale) {
-      await handleCreateOrder({
-        paidAmount: Math.floor(finalTotal),
-        paymentMethod: paymentMethod || "cash",
-        paidDate: saleDateISO,
-        noPaymentAtAll: false,
-      });
-    } else {
-      const pAmount = paymentAmount === "" ? 0 : paymentAmount;
-      await handleCreateOrder({
-        paidAmount: pAmount > 0 ? pAmount : 0,
-        paymentMethod: pAmount > 0 ? paymentMethod : "",
-        paidDate: saleDateISO,
-        noPaymentAtAll: pAmount === 0,
-      });
-    }
+    const storedPayment = buildStoredOrderPayment({
+      splits: paymentSplits,
+      paidDate: saleDateISO,
+      noPaymentAtAll: receivedAmount <= 0,
+    });
+    await handleCreateOrder({
+      paidAmount: storedPayment?.paid_amount || 0,
+      paymentMethod: storedPayment?.method || "",
+      paidDate: saleDateISO,
+      noPaymentAtAll: !storedPayment || storedPayment.no_payment_at_all,
+      splits: storedPayment?.splits,
+    });
   };
 
   const handleOverstockConfirm = () => {
@@ -821,6 +862,7 @@ export default function NewInvoicePage() {
     paidAmount: number;
     paidDate: string | null;
     noPaymentAtAll: boolean;
+    splits?: { method: string; amount: number }[];
   }) => {
     if (!selectedCustomer || selectedProducts.length === 0 || !invoiceNo) {
       return;
@@ -853,6 +895,7 @@ export default function NewInvoicePage() {
       paidAmount: paymentDetails.paidAmount,
       paidDate: paymentDetails.paidDate,
       noPaymentAtAll: paymentDetails.noPaymentAtAll,
+      paymentSplits: paymentDetails.splits,
       companyName: session?.user?.company || session?.user?.name || "",
       customerNotes,
     };
@@ -885,12 +928,15 @@ export default function NewInvoicePage() {
         overallDiscount: overallDiscountAmount,
         shippingCharges: shippingChargesNum,
         total: finalTotal,
-        payment: {
-          method: paymentDetails.paymentMethod,
-          paidAmount: paymentDetails.paidAmount,
-          paidDate: paymentDetails.paidDate,
-          noPaymentAtAll: paymentDetails.noPaymentAtAll,
-        },
+        payment: toClientPaymentPayload(
+          buildStoredOrderPayment({
+            splits: paymentDetails.splits,
+            method: paymentDetails.paymentMethod,
+            paidAmount: paymentDetails.paidAmount,
+            paidDate: paymentDetails.paidDate,
+            noPaymentAtAll: paymentDetails.noPaymentAtAll,
+          }),
+        ),
         customerNotes,
       };
 
@@ -945,12 +991,15 @@ export default function NewInvoicePage() {
         charges: displayCharges,
         overallDiscount: overallDiscountAmount,
         shippingCharges: shippingChargesNum,
-        payment: paymentDetails.noPaymentAtAll ? null : {
-          method: paymentDetails.paymentMethod,
-          paid_amount: paymentDetails.paidAmount || 0,
-          paid_date: paymentDetails.paidDate || null,
-          no_payment_at_all: paymentDetails.noPaymentAtAll
-        },
+        payment: paymentDetails.noPaymentAtAll
+          ? null
+          : buildStoredOrderPayment({
+              splits: paymentDetails.splits,
+              method: paymentDetails.paymentMethod,
+              paidAmount: paymentDetails.paidAmount,
+              paidDate: paymentDetails.paidDate,
+              noPaymentAtAll: paymentDetails.noPaymentAtAll,
+            }),
         customer_notes: customerNotes || null,
         user_id: (session?.user as any)?.id || "",
         status: "completed",
@@ -1354,44 +1403,32 @@ export default function NewInvoicePage() {
                 </div>
 
                 <div className="space-y-2 pt-3">
-                  <div className="flex justify-between items-center">
-                    <span className="text-xs text-gray-600 font-medium w-1/3">{t("paymentMethod")}</span>
+                  <div className="flex justify-between items-start gap-3">
+                    <span className="text-xs text-gray-600 font-medium w-1/3 pt-2">{t("paymentMethod")}</span>
                     <div className="w-2/3">
-                      <PaymentMethodDropdown
-                        value={paymentMethod}
-                        onValueChange={setPaymentMethod}
-                        placeholder="Cash in Hand"
-                        defaultToCash={true}
+                      <InvoicePaymentLines
+                        lines={paymentLines}
+                        onChange={setPaymentLines}
+                        total={finalTotal}
+                        isCashSale={isCashSale}
                       />
                     </div>
                   </div>
 
-                  {!isCashSale && (
-                    <div className="flex justify-between items-center">
-                      <span className="text-xs text-gray-600 font-medium w-1/3">{t("receivedAmount") || "Received Amount"}</span>
-                      <NumericInput
-                        value={paymentAmount === "" ? "" : paymentAmount}
-                        onChange={(e) => {
-                          const val = e.target.value === "" ? "" : Number(e.target.value);
-                          if (val !== "" && val > Math.floor(finalTotal)) {
-                            setSaveError(t("paymentGreaterError") || "Payment cannot be greater than Total Amount");
-                            setShowSaveErrorDialog(true);
-                            setPaymentAmount(Math.floor(finalTotal));
-                          } else {
-                            setPaymentAmount(val);
-                          }
-                        }}
-                        placeholder="0"
-                        className="w-2/3 h-8 text-xs font-semibold"
-                      />
+                  {paymentLines.some((line) => line.method) && (
+                    <div className="flex justify-between items-center py-1.5 border-b border-gray-100">
+                      <span className="text-xs text-gray-600 font-medium">{t("receivedAmount") || "Received Amount"}</span>
+                      <span className="text-xs font-semibold text-gray-900">
+                        Rs. {receivedAmount}
+                      </span>
                     </div>
                   )}
 
-                  {!isCashSale && paymentAmount !== "" && paymentAmount > 0 && (
+                  {paymentLines.some((line) => line.method) && (
                     <div className="flex justify-between items-center py-1.5 border-b border-gray-100">
                       <span className="text-xs text-gray-600 font-medium">{t("balance") || "Balance"}</span>
                       <span className="text-xs font-semibold text-gray-900">
-                        Rs. {Math.floor(finalTotal) - Number(paymentAmount)}
+                        Rs. {Math.max(0, Math.floor(finalTotal) - receivedAmount)}
                       </span>
                     </div>
                   )}
@@ -1446,15 +1483,15 @@ export default function NewInvoicePage() {
                   <span className="font-bold text-lg text-primary">Rs. {Math.floor(finalTotal)}</span>
                 </div>
 
-                {!isCashSale && paymentAmount !== "" && paymentAmount > 0 && (
+                {paymentLines.some((line) => line.method) && (
                   <>
                     <div className="flex justify-between text-xs text-gray-600 mb-2">
                       <span>{t("receivedAmount") || "Received Amount"}</span>
-                      <span className="font-medium text-gray-900">Rs. {Number(paymentAmount)}</span>
+                      <span className="font-medium text-gray-900">Rs. {receivedAmount}</span>
                     </div>
                     <div className="flex justify-between text-xs text-primary font-bold ">
                       <span>{t("balance") || "Balance"}</span>
-                      <span>Rs. {Math.floor(finalTotal) - Number(paymentAmount)}</span>
+                      <span>Rs. {Math.max(0, Math.floor(finalTotal) - receivedAmount)}</span>
                     </div>
                   </>
                 )}
@@ -1528,6 +1565,20 @@ export default function NewInvoicePage() {
             noPaymentAtAll={createdOrderShareData.noPaymentAtAll}
             paidAmount={createdOrderShareData.paidAmount}
             paidDate={createdOrderShareData.paidDate}
+            paymentSplits={createdOrderShareData.paymentSplits?.map((split) => {
+              const methodDoc = paymentMethods.find(
+                (method: any) =>
+                  String(method.id || method._id) === String(split.method),
+              );
+              return {
+                ...split,
+                methodName:
+                  methodDoc?.name ||
+                  methodDoc?.bank_name ||
+                  methodDoc?.bankName ||
+                  split.method,
+              };
+            })}
             companyName={createdOrderShareData.companyName}
             customerNotes={createdOrderShareData.customerNotes}
           />
@@ -1547,6 +1598,7 @@ export default function NewInvoicePage() {
             setDueDate(getTodayDateString());
             setCharges([]);
             setShowAddCharge(false);
+            setPaymentLines([createPaymentLine({ key: "pay_1" })]);
             setCreatedOrderShareData(null);
             router.push(`/${locale}/admin/sales/invoice`);
           }
@@ -1584,21 +1636,13 @@ export default function NewInvoicePage() {
         onWhatsApp={handleSendInvoicePdfOnWhatsApp}
         disableWhatsApp={!getWhatsAppLink()}
         isSendingWhatsApp={isSendingWhatsApp}
-        initialPayment={
-          isCashSale 
-          ? {
-              method: paymentMethod || "cash",
-              paid_amount: Math.floor(finalTotal),
-              paid_date: toSafeISOString(selectedDate),
-              no_payment_at_all: false,
-            }
-          : {
-              method: paymentMethod,
-              paid_amount: paymentAmount === "" ? 0 : Number(paymentAmount),
-              paid_date: toSafeISOString(selectedDate),
-              no_payment_at_all: paymentAmount === "" || Number(paymentAmount) === 0,
-            }
-        }
+        initialPayment={{
+          method: paymentSplits[0]?.method || "cash",
+          paid_amount: receivedAmount,
+          paid_date: toSafeISOString(selectedDate),
+          no_payment_at_all: receivedAmount <= 0,
+          splits: paymentSplits.length > 1 ? paymentSplits : undefined,
+        }}
       />
     </div>
   );

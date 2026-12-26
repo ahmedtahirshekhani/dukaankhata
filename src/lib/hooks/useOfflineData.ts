@@ -2,6 +2,11 @@ import { useState, useEffect } from "react";
 import { liveQuery } from "dexie";
 import { db } from "../db/offline-db";
 import { safeDate, toHTMLDateString, parseSafeDate } from "@/lib/date-utils";
+import {
+  documentUsesPaymentMethod,
+  formatPaymentMethodNames,
+  getAmountPaidByMethod,
+} from "@/lib/payment-methods/payment-splits";
 
 // Custom hook to replace useLiveQuery from dexie-react-hooks
 // This fixes the Next.js App Router bug where navigating back returns an empty/stale state
@@ -400,14 +405,17 @@ export function useOfflineCustomerTransactions(
           created_at: t.created_at || t.createdAt,
           updated_at: t.updated_at || t.updatedAt,
           customerName: t.customerName || partyMap.get(customerId) || "-",
-          paymentMethodName:
+          paymentMethodName: formatPaymentMethodNames(
+            t,
+            methodMap,
             t.paymentMethodName ||
-            methodMap.get(paymentMethodId) ||
-            (paymentMethodId === "cash"
-              ? "Cash"
-              : paymentMethodId === "cheque"
-                ? "Cheque"
-                : "-"),
+              methodMap.get(paymentMethodId) ||
+              (paymentMethodId === "cash"
+                ? "Cash"
+                : paymentMethodId === "cheque"
+                  ? "Cheque"
+                  : "-"),
+          ),
         };
       })
       .filter((t) => {
@@ -418,7 +426,7 @@ export function useOfflineCustomerTransactions(
         let matches = t.type === type;
 
         if (filterPaymentMethodId && filterPaymentMethodId !== "all") {
-          matches = matches && t.paymentMethodId === filterPaymentMethodId;
+          matches = matches && documentUsesPaymentMethod(t, filterPaymentMethodId);
         }
 
         if (filterPartyId && filterPartyId !== "all") {
@@ -514,11 +522,10 @@ export function useOfflinePaymentMethodsWithBalance() {
       let currentBalance = parseFloat(method.opening_balance || method.openingBalance) || 0;
 
       partyTransactions.forEach(t => {
-        if (matchMethod(t.paymentMethodId || t.payment_method_id)) {
-          const amount = parseFloat(t.paymentAmount || t.payment_amount || t.amount) || 0;
-          if (t.type === 'payment-in') currentBalance += amount;
-          if (t.type === 'payment-out') currentBalance -= amount;
-        }
+        const amount = getAmountPaidByMethod(t, (method) => matchMethod(method));
+        if (amount <= 0) return;
+        if (t.type === 'payment-in') currentBalance += amount;
+        if (t.type === 'payment-out') currentBalance -= amount;
       });
       
       vendorTransactions.forEach(t => {
@@ -530,37 +537,25 @@ export function useOfflinePaymentMethodsWithBalance() {
       });
 
       orders.forEach(o => {
-        const orderMethod = (o.payment?.method || o.payment_method_id || o.paymentMethodId);
-        if (matchMethod(orderMethod)) {
-          const amount = parseFloat(o.payment?.paid_amount || o.paid_amount || o.paidAmount) || 0;
-          currentBalance += amount; // IN
-        }
+        const amount = getAmountPaidByMethod(o, (method) => matchMethod(method));
+        currentBalance += amount; // IN
       });
 
       purchaseBills.forEach(p => {
-        const pMethod = (p.payment?.method || p.payment_method_id || p.paymentMethodId);
-        if (matchMethod(pMethod)) {
-          const amount = parseFloat(p.payment?.paid_amount || p.paid_amount || p.paidAmount) || 0;
-          currentBalance -= amount; // OUT
-        }
+        const amount = getAmountPaidByMethod(p, (method) => matchMethod(method));
+        currentBalance -= amount; // OUT
       });
 
       saleReturns.forEach(s => {
         if (s.is_delete === 1 || s.is_deleted === true) return;
-        const sMethod = (s.paymentMethodId || s.payment_method_id);
-        if (matchMethod(sMethod)) {
-          const amount = parseFloat(s.paidAmount || s.paid_amount) || 0;
-          currentBalance -= amount; // OUT
-        }
+        const amount = getAmountPaidByMethod(s, (method) => matchMethod(method));
+        currentBalance -= amount; // OUT
       });
 
       purchaseReturns.forEach(pr => {
         if (pr.is_delete === 1 || pr.is_delete === "1" || pr.is_deleted === true) return;
-        const prMethod = (pr.paymentMethodId || pr.payment_method_id);
-        if (matchMethod(prMethod)) {
-          const amount = parseFloat(pr.receivedAmount || pr.received_amount) || 0;
-          currentBalance += amount; // IN (refund received from vendor)
-        }
+        const amount = getAmountPaidByMethod(pr, (method) => matchMethod(method));
+        currentBalance += amount; // IN (refund received from vendor)
       });
 
       expenses.forEach(e => {
@@ -692,14 +687,17 @@ export function useOfflineSaleReturns(
           created_at: t.created_at || t.createdAt,
           updated_at: t.updated_at || t.updatedAt,
           customerName: t.customerName || partyMap.get(customerId) || "-",
-          paymentMethodName:
+          paymentMethodName: formatPaymentMethodNames(
+            t,
+            methodMap,
             t.paymentMethodName ||
-            methodMap.get(paymentMethodId) ||
-            (paymentMethodId === "cash"
-              ? "Cash"
-              : paymentMethodId === "cheque"
-                ? "Cheque"
-                : "-"),
+              methodMap.get(paymentMethodId) ||
+              (paymentMethodId === "cash"
+                ? "Cash"
+                : paymentMethodId === "cheque"
+                  ? "Cheque"
+                  : "-"),
+          ),
         };
       })
       .filter((t) => {
@@ -708,7 +706,7 @@ export function useOfflineSaleReturns(
         if (t.is_delete === 1) return false;
 
         if (filterPaymentMethodId && filterPaymentMethodId !== "all") {
-          matches = matches && t.paymentMethodId === filterPaymentMethodId;
+          matches = matches && documentUsesPaymentMethod(t, filterPaymentMethodId);
         }
 
         if (filterPartyId && filterPartyId !== "all") {
@@ -813,15 +811,18 @@ export function useOfflinePurchaseReturns(
           created_at: t.created_at || t.createdAt,
           updated_at: t.updated_at || t.updatedAt,
           partyName: t.partyName || t.party_name || partyMap.get(partyId) || "-",
-          paymentMethodName:
+          paymentMethodName: formatPaymentMethodNames(
+            t,
+            methodMap,
             t.paymentMethodName ||
-            t.payment_method_name ||
-            methodMap.get(paymentMethodId) ||
-            (paymentMethodId === "cash"
-              ? "Cash"
-              : paymentMethodId === "cheque"
-                ? "Cheque"
-                : "-"),
+              t.payment_method_name ||
+              methodMap.get(paymentMethodId) ||
+              (paymentMethodId === "cash"
+                ? "Cash"
+                : paymentMethodId === "cheque"
+                  ? "Cheque"
+                  : "-"),
+          ),
         };
       })
       .filter((t) => {
@@ -832,7 +833,7 @@ export function useOfflinePurchaseReturns(
         let matches = true;
 
         if (filterPaymentMethodId && filterPaymentMethodId !== "all") {
-          matches = matches && t.paymentMethodId === filterPaymentMethodId;
+          matches = matches && documentUsesPaymentMethod(t, filterPaymentMethodId);
         }
 
         if (filterPartyId && filterPartyId !== "all") {

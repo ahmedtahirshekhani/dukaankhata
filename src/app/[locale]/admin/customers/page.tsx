@@ -35,7 +35,7 @@ import { ErrorDialog } from "@/components/dialogs/error-dialog";
 import { ConfirmDialog } from "@/components/dialogs/confirm-dialog";
 import { checkPartyHasTransactionsOffline } from "@/lib/entity-checks/offline";
 import { useOfflineCustomers } from "@/lib/hooks/useOfflineData";
-import { SyncEngine, hasCompletedInitialSync } from "@/lib/sync/sync-engine";
+import { SyncEngine } from "@/lib/sync/sync-engine";
 import { db } from "@/lib/db/offline-db";
 import { usePermissions } from "@/hooks/use-permissions";
 import { toast } from "sonner";
@@ -120,14 +120,6 @@ export default function PartiesPage() {
   useEffect(() => {
     tableState.setRawData(processedCustomers);
   }, [processedCustomers, tableState]);
-
-  // Sync state initialization
-  const [isSyncReady, setIsSyncReady] = useState(() => hasCompletedInitialSync());
-  useEffect(() => {
-    const handleSyncComplete = () => setIsSyncReady(true);
-    window.addEventListener('initialSyncComplete', handleSyncComplete);
-    return () => window.removeEventListener('initialSyncComplete', handleSyncComplete);
-  }, []);
 
   // Actions
   const handleWhatsAppClick = (customer: Customer) => {
@@ -466,7 +458,7 @@ export default function PartiesPage() {
 
       <div className="w-full flex flex-col">
         <DataTable
-          isLoading={isDexieLoading && !isSyncReady}
+          isLoading={isDexieLoading}
           sortConfig={tableState.sortConfig}
           onSort={tableState.onSort}
           enableRowSelection={true}

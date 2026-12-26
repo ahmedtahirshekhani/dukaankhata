@@ -1,4 +1,5 @@
 import { getCollection, COLLECTIONS, toObjectId, isValidObjectId } from "@/lib/db/mongodb";
+import { getAmountPaidByMethod } from "@/lib/payment-methods/payment-splits";
 
 export interface GetPaymentMethodBalanceOptions {
   userId: string;
@@ -7,6 +8,8 @@ export interface GetPaymentMethodBalanceOptions {
     amount: number;
     paymentMethodId?: string | null;
   };
+  excludeSource?: any;
+  excludeEffect?: "add" | "subtract";
 }
 
 /**
@@ -23,7 +26,7 @@ export interface GetPaymentMethodBalanceOptions {
 export async function getServerPaymentMethodBalance(
   options: GetPaymentMethodBalanceOptions
 ): Promise<number> {
-  const { userId, paymentMethodId, excludeTransaction } = options;
+  const { userId, paymentMethodId, excludeTransaction, excludeSource, excludeEffect } = options;
   if (!userId || !paymentMethodId) return 0;
 
   const paymentMethodCollection = await getCollection(COLLECTIONS.PAYMENT_METHODS);
@@ -90,28 +93,58 @@ export async function getServerPaymentMethodBalance(
   const ctCollection = await getCollection(COLLECTIONS.CUSTOMER_TRANSACTIONS);
 
   const [ctItems, orderItems, pbItems, srItems, prItems, expItems] = await Promise.all([
-    ctCollection.find({ user_id: userIdObj, payment_method_id: pmFilter }).toArray(),
+    ctCollection.find({
+      user_id: userIdObj,
+      $or: [
+        { payment_method_id: pmFilter },
+        { "splits.method": pmFilter },
+        { "splits.method_id": pmFilter },
+      ],
+    }).toArray(),
     getCollection(COLLECTIONS.ORDERS).then((c) =>
       c
         .find({
           user_id: userIdObj,
-          $or: [{ "payment.method": pmFilter }, { payment_method_id: pmFilter }],
+          $or: [
+            { "payment.method": pmFilter },
+            { payment_method_id: pmFilter },
+            { "payment.splits.method": pmFilter },
+            { "payment.splits.method_id": pmFilter },
+          ],
         })
         .toArray()
     ),
     getCollection(COLLECTIONS.PURCHASE_BILLS).then((c) =>
-      c.find({ user_id: userIdObj, payment_method_id: pmFilter }).toArray()
+      c.find({
+        user_id: userIdObj,
+        $or: [
+          { payment_method_id: pmFilter },
+          { "splits.method": pmFilter },
+          { "splits.method_id": pmFilter },
+        ],
+      }).toArray()
     ),
     getCollection(COLLECTIONS.SALE_RETURN_TRANSACTIONS).then((c) =>
-      c.find({ user_id: userIdObj, payment_method_id: pmFilter }).toArray()
+      c.find({
+        user_id: userIdObj,
+        $or: [
+          { payment_method_id: pmFilter },
+          { "splits.method": pmFilter },
+          { "splits.method_id": pmFilter },
+        ],
+      }).toArray()
     ),
     getCollection(COLLECTIONS.PURCHASE_RETURN_TRANSACTIONS).then((c) =>
       c
         .find({
           user_id: userIdObj,
-          payment_method_id: pmFilter,
           is_deleted: { $ne: true },
           is_delete: { $nin: [1, true, "1"] },
+          $or: [
+            { payment_method_id: pmFilter },
+            { "splits.method": pmFilter },
+            { "splits.method_id": pmFilter },
+          ],
         })
         .toArray()
     ),
@@ -135,32 +168,46 @@ export async function getServerPaymentMethodBalance(
     ),
   ]);
 
+  const matchesMethod = (method: string | null | undefined) => {
+    const str = method?.toString() || "";
+    if (!str) return isCash;
+    return pmValues.some((v) => v != null && v.toString() === str) ||
+      (isCash && (str.toLowerCase() === "cash" || str === "")) ||
+      (isCheque && str.toLowerCase() === "cheque");
+  };
+
   let serverBalance = openingBal;
   ctItems.forEach((t) => {
-    const amt = Number(t.payment_amount || t.amount) || 0;
+    const amt = getAmountPaidByMethod(t, matchesMethod);
     if (t.type === "payment-in") serverBalance += amt;
     if (t.type === "payment-out") serverBalance -= amt;
   });
   orderItems.forEach((o) => {
-    const amt = Number(o.payment?.paid_amount || o.paid_amount) || 0;
+    const amt = getAmountPaidByMethod(o, matchesMethod);
     serverBalance += amt;
   });
   pbItems.forEach((p) => {
-    const amt = Number(p.payment?.paid_amount || p.paid_amount) || 0;
+    const amt = getAmountPaidByMethod(p, matchesMethod);
     serverBalance -= amt;
   });
   srItems.forEach((s) => {
-    const amt = Number(s.paid_amount) || 0;
+    const amt = getAmountPaidByMethod(s, matchesMethod);
     serverBalance -= amt;
   });
   prItems.forEach((pr) => {
-    const amt = Number(pr.received_amount) || 0;
+    const amt = getAmountPaidByMethod(pr, matchesMethod);
     serverBalance += amt; // IN (refund received from vendor)
   });
   expItems.forEach((e) => {
     const amt = Number(e.amount) || 0;
     serverBalance -= amt;
   });
+
+  if (excludeSource) {
+    const excluded = getAmountPaidByMethod(excludeSource, matchesMethod);
+    if (excludeEffect === "subtract") serverBalance -= excluded;
+    else serverBalance += excluded;
+  }
 
   // If editing an existing transaction where money was previously paid from this method, add it back
   if (excludeTransaction && excludeTransaction.amount > 0) {

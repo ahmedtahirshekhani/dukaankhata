@@ -30,6 +30,8 @@ import { Switch } from "../ui/switch";
 import { toast } from "sonner";
 import { db } from "@/lib/db/offline-db";
 import { getTodayHTMLDate, toHTMLDateString } from "@/lib/date-utils";
+import { getPaymentSplits } from "@/lib/payment-methods/payment-splits";
+import { useOfflinePaymentMethods } from "@/lib/hooks/useOfflineData";
 
 export const normalizeWhatsAppNumber = (phone?: string) => {
   if (!phone) return "";
@@ -271,6 +273,7 @@ interface InvoicePreviewDialogProps {
     paid_amount: number;
     paid_date: string;
     no_payment_at_all: boolean;
+    splits?: { method: string; amount: number }[];
   } | null;
   companyName?: string;
   companyAddress?: string;
@@ -383,6 +386,7 @@ export function InvoicePreviewDialog({
 }: InvoicePreviewDialogProps) {
   const t = useTranslations("invoice");
   const tCommon = useTranslations("common");
+  const paymentMethods = useOfflinePaymentMethods() || [];
 
   const [noPaymentAtAll, setNoPaymentAtAll] = useState(
     initialPayment?.no_payment_at_all || false,
@@ -398,6 +402,9 @@ export function InvoicePreviewDialog({
     initialPayment?.paid_date
       ? toHTMLDateString(initialPayment.paid_date)
       : null,
+  );
+  const [paymentSplits, setPaymentSplits] = useState(
+    getPaymentSplits({ payment: initialPayment }),
   );
   const invoiceRef = useRef<HTMLDivElement | null>(null);
   const isCreatingRef = useRef(false);
@@ -465,6 +472,7 @@ export function InvoicePreviewDialog({
       ? toHTMLDateString(initialPayment.paid_date)
       : null);
     setNoPaymentAtAll(initialPayment?.no_payment_at_all || false);
+    setPaymentSplits(getPaymentSplits({ payment: initialPayment }));
 
     // Also update payment seed
     setPaymentSeed({
@@ -876,6 +884,22 @@ export function InvoicePreviewDialog({
                   noPaymentAtAll={noPaymentAtAll}
                   paidAmount={paidAmount}
                   paidDate={paidDate}
+                  paymentSplits={paymentSplits.map((split) => {
+                    const methodDoc = paymentMethods.find(
+                      (method: any) =>
+                        String(method.id || method._id) === String(split.method),
+                    );
+                    const methodName =
+                      methodDoc?.name ||
+                      methodDoc?.bank_name ||
+                      methodDoc?.bankName ||
+                      (split.method?.toLowerCase() === "cash"
+                        ? "Cash"
+                        : split.method?.toLowerCase() === "cheque"
+                          ? "Cheque"
+                          : split.method);
+                    return { ...split, methodName };
+                  })}
                   companyLogo={companyLogo}
                   signatureImage={signatureImage}
                   includeSignature={includeSignature}
@@ -1106,6 +1130,7 @@ export function InvoicePreviewDialog({
           setPaidAmount(amount);
           setPaidDate(date);
           setNoPaymentAtAll(false);
+          setPaymentSplits([{ method, amount }]);
         }}
       />
     </React.Fragment>

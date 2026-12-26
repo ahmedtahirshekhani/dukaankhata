@@ -33,7 +33,6 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { NumericInput } from "@/components/ui/numeric-input";
 import {
   Select,
   SelectContent,
@@ -52,7 +51,17 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { ErrorDialog } from "@/components/dialogs/error-dialog";
 import { PartyDropdown } from "@/components/dropdown/party-dropdown";
-import { PaymentMethodDropdown } from "@/components/dropdown/payment-method-dropdown";
+import {
+  InvoicePaymentLines,
+  createPaymentLine,
+  type InvoicePaymentLine,
+} from "@/components/invoice/invoice-payment-lines";
+import {
+  buildStoredDocumentPayment,
+  formatPaymentMethodNames,
+  paymentLinesFromDocument,
+  paymentLinesToSplits,
+} from "@/lib/payment-methods/payment-splits";
 import { Pagination } from "@/components/ui/pagination";
 import { useOfflineCustomers, useOfflineCustomerTransactions, useOfflinePaymentMethods } from "@/lib/hooks/useOfflineData";
 import { db } from "@/lib/db/offline-db";
@@ -123,8 +132,14 @@ export default function PaymentInPage() {
 
   const [formPaymentNumber, setFormPaymentNumber] = useState(() => generateReferenceNumber("PAY-IN"));
   const [formCustomerId, setFormCustomerId] = useState("");
-  const [formPaymentAmount, setFormPaymentAmount] = useState("");
-  const [formPaymentMethodId, setFormPaymentMethodId] = useState("");
+  const [paymentLines, setPaymentLines] = useState<InvoicePaymentLine[]>([
+    createPaymentLine(),
+  ]);
+  const paymentSplits = useMemo(() => paymentLinesToSplits(paymentLines), [paymentLines]);
+  const formPaymentAmount = useMemo(
+    () => paymentSplits.reduce((sum, split) => sum + split.amount, 0),
+    [paymentSplits],
+  );
   const [formDate, setFormDate] = useState(() => getTodayHTMLDate());
 
   // Replace API fetching with offline hook
@@ -202,20 +217,19 @@ export default function PaymentInPage() {
 
   const resetForm = useCallback(() => {
     setFormCustomerId("");
-    setFormPaymentAmount("");
-    setFormPaymentMethodId("");
+    setPaymentLines([createPaymentLine()]);
     setFormPaymentNumber(generateReferenceNumber("PAY-IN"));
     setFormDate(getTodayHTMLDate());
     setSelectedId(null);
   }, []);
 
   const handleAdd = useCallback(async () => {
-    if (!formCustomerId || !formPaymentMethodId) {
+    if (!formCustomerId) {
       setErrorDialog({ open: true, title: t("validationError"), message: t("allFieldsRequired") });
       return;
     }
-    const amount = parseFloat(formPaymentAmount);
-    if (isNaN(amount) || amount <= 0) {
+    const amount = Number(formPaymentAmount) || 0;
+    if (amount <= 0 || paymentSplits.some((split) => !split.method)) {
       setErrorDialog({ open: true, title: t("validationError"), message: t("amountRequired") });
       return;
     }
@@ -223,8 +237,9 @@ export default function PaymentInPage() {
     setIsSaving(true);
     try {
       const customer = customers.find(c => c.id === formCustomerId || c._id === formCustomerId);
-      const paymentMethod = paymentMethods.find(p => p.id === formPaymentMethodId);
+      const storedPayment = buildStoredDocumentPayment({ splits: paymentSplits, amount });
       const paymentNo = formPaymentNumber.trim() || generateReferenceNumber("PAY-IN");
+      const methodMap = new Map(paymentMethods.map((p) => [p.id, p.name]));
 
       const now = new Date();
       const finalDateISO = toSafeISOString(formDate);
@@ -233,8 +248,9 @@ export default function PaymentInPage() {
         paymentNumber: paymentNo,
         payment_number: paymentNo,
         customerId: formCustomerId,
-        paymentAmount: amount,
-        paymentMethodId: formPaymentMethodId,
+        paymentAmount: storedPayment.amount,
+        paymentMethodId: storedPayment.method,
+        splits: storedPayment.splits,
         date: finalDateISO,
         payment_date: finalDateISO,
         type: "payment-in"
@@ -245,7 +261,7 @@ export default function PaymentInPage() {
         id: transactionId,
         ...payload,
         customerName: customer?.name || "",
-        paymentMethodName: paymentMethod?.name || formPaymentMethodId,
+        paymentMethodName: formatPaymentMethodNames(payload, methodMap),
         created_at: now.toISOString(),
         updated_at: now.toISOString(),
       };
@@ -264,16 +280,16 @@ export default function PaymentInPage() {
     } finally {
       setIsSaving(false);
     }
-  }, [formCustomerId, formPaymentAmount, formPaymentMethodId, formPaymentNumber, formDate, customers, paymentMethods, resetForm, t, tCommon]);
+  }, [formCustomerId, formPaymentAmount, paymentSplits, formPaymentNumber, formDate, customers, paymentMethods, resetForm, t, tCommon]);
 
   const handleEdit = useCallback(async () => {
     if (!selectedId) return;
-    if (!formCustomerId || !formPaymentMethodId) {
+    if (!formCustomerId) {
       setErrorDialog({ open: true, title: t("validationError"), message: t("allFieldsRequired") });
       return;
     }
-    const amount = parseFloat(formPaymentAmount);
-    if (isNaN(amount) || amount <= 0) {
+    const amount = Number(formPaymentAmount) || 0;
+    if (amount <= 0 || paymentSplits.some((split) => !split.method)) {
       setErrorDialog({ open: true, title: t("validationError"), message: t("amountRequired") });
       return;
     }
@@ -289,8 +305,9 @@ export default function PaymentInPage() {
       }
 
       const customer = customers.find(c => c.id === formCustomerId || c._id === formCustomerId);
-      const paymentMethod = paymentMethods.find(p => p.id === formPaymentMethodId);
+      const storedPayment = buildStoredDocumentPayment({ splits: paymentSplits, amount });
       const paymentNo = formPaymentNumber.trim() || generateReferenceNumber("PAY-IN");
+      const methodMap = new Map(paymentMethods.map((p) => [p.id, p.name]));
 
       const now = new Date();
       const finalDateISO = toSafeISOString(formDate);
@@ -299,8 +316,9 @@ export default function PaymentInPage() {
         paymentNumber: paymentNo,
         payment_number: paymentNo,
         customerId: formCustomerId,
-        paymentAmount: amount,
-        paymentMethodId: formPaymentMethodId,
+        paymentAmount: storedPayment.amount,
+        paymentMethodId: storedPayment.method,
+        splits: storedPayment.splits,
         date: finalDateISO,
         payment_date: finalDateISO,
         type: "payment-in"
@@ -310,7 +328,7 @@ export default function PaymentInPage() {
         id: selectedId,
         ...payload,
         customerName: customer?.name || "",
-        paymentMethodName: paymentMethod?.name || formPaymentMethodId,
+        paymentMethodName: formatPaymentMethodNames(payload, methodMap),
         created_at: oldTransaction?.created_at || now.toISOString(),
         updated_at: now.toISOString(),
       };
@@ -342,7 +360,7 @@ export default function PaymentInPage() {
     } finally {
       setIsSaving(false);
     }
-  }, [selectedId, formCustomerId, formPaymentAmount, formPaymentMethodId, formPaymentNumber, formDate, customers, paymentMethods, resetForm, t, tCommon]);
+  }, [selectedId, formCustomerId, formPaymentAmount, paymentSplits, formPaymentNumber, formDate, customers, paymentMethods, resetForm, t, tCommon]);
 
   const handleDelete = useCallback(async () => {
     if (!transactionToDelete) return;
@@ -398,8 +416,11 @@ export default function PaymentInPage() {
     setSelectedId(item.id);
     setFormPaymentNumber(item.paymentNumber || generateReferenceNumber("PAY-IN"));
     setFormCustomerId(item.customerId);
-    setFormPaymentAmount(item.paymentAmount.toString());
-    setFormPaymentMethodId(item.paymentMethodId);
+    setPaymentLines(
+      paymentLinesFromDocument(item).map((line) =>
+        createPaymentLine({ method: line.method, amount: line.amount }),
+      ),
+    );
     setFormDate(toHTMLDateString((item as any).raw_date || item.date) || getTodayHTMLDate());
     setShowEditDialog(true);
   };
@@ -728,28 +749,16 @@ export default function PaymentInPage() {
               />
             </div>
             <div className="space-y-2">
-              <Label>{t("paymentAmount")}</Label>
-              <NumericInput
-                min="0"
-                placeholder="0"
-                value={formPaymentAmount}
-                onChange={(e) => setFormPaymentAmount(e.target.value)}
-              />
-            </div>
-            <div className="space-y-2">
               <Label>{t("paymentMethod")}</Label>
-              <PaymentMethodDropdown
-                value={formPaymentMethodId}
-                onValueChange={(id, method) => {
-                  setFormPaymentMethodId(id);
-                }}
-                placeholder={t("paymentMethod")}
-                enableSearch={true}
-                searchPlaceholder={t("searchPaymentMethods")}
-                noResultsText={t("noPaymentMethodsFound")}
-                addButtonPosition="bottom"
-                // includeDefaultMethods={true}
+              <InvoicePaymentLines
+                lines={paymentLines}
+                onChange={setPaymentLines}
+                total={0}
+                clampToTotal={false}
               />
+              <div className="text-xs text-muted-foreground">
+                {t("paymentAmount")}: Rs. {Number(formPaymentAmount) || 0}
+              </div>
             </div>
             <div className="space-y-2">
               <Label>{t("date")}</Label>
@@ -801,28 +810,16 @@ export default function PaymentInPage() {
               />
             </div>
             <div className="space-y-2">
-              <Label>{t("paymentAmount")}</Label>
-              <NumericInput
-                min="0"
-                placeholder="0"
-                value={formPaymentAmount}
-                onChange={(e) => setFormPaymentAmount(e.target.value)}
-              />
-            </div>
-            <div className="space-y-2">
               <Label>{t("paymentMethod")}</Label>
-              <PaymentMethodDropdown
-                value={formPaymentMethodId}
-                onValueChange={(id, method) => {
-                  setFormPaymentMethodId(id);
-                }}
-                placeholder={t("paymentMethod")}
-                enableSearch={true}
-                searchPlaceholder={tCommon("searchPaymentMethods")}
-                noResultsText={tCommon("noPaymentMethodsFound")}
-                addButtonPosition="bottom"
-                // includeDefaultMethods={true}
+              <InvoicePaymentLines
+                lines={paymentLines}
+                onChange={setPaymentLines}
+                total={0}
+                clampToTotal={false}
               />
+              <div className="text-xs text-muted-foreground">
+                {t("paymentAmount")}: Rs. {Number(formPaymentAmount) || 0}
+              </div>
             </div>
             <div className="space-y-2">
               <Label>{t("date")}</Label>

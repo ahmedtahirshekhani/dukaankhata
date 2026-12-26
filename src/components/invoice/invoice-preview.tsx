@@ -56,6 +56,7 @@ export interface InvoicePreviewProps {
   noPaymentAtAll: boolean;
   paidAmount: number;
   paidDate: string | null;
+  paymentSplits?: { method?: string; amount: number; methodName?: string }[];
   companyLogo?: string | null;
   signatureImage?: string | null;
   includeSignature?: boolean;
@@ -115,6 +116,7 @@ export const InvoicePreview = forwardRef<HTMLDivElement, InvoicePreviewProps>(
       noPaymentAtAll,
       paidAmount,
       paidDate,
+      paymentSplits,
       companyLogo,
       signatureImage,
       includeSignature = true,
@@ -696,6 +698,16 @@ export const InvoicePreview = forwardRef<HTMLDivElement, InvoicePreviewProps>(
                   <span style={{ fontWeight: 600 }}>{t("paidOn")}</span>{" "}
                   {paidDate ? formatDateLong(paidDate) : "—"} —{" "}
                   {formatCurrencyString(paidAmount)}
+                </div>
+              )}
+              {!noPaymentAtAll && paymentSplits && paymentSplits.length > 1 && (
+                <div style={{ marginBottom: "4px", color: "#334155" }}>
+                  {paymentSplits.map((split, idx) => (
+                    <div key={`${split.method || split.methodName || "pay"}-${idx}`}>
+                      {split.methodName || split.method || t("paymentMethod")}:{" "}
+                      {formatCurrencyString(split.amount)}
+                    </div>
+                  ))}
                 </div>
               )}
               <div style={{ color: "#334155" }}>

@@ -10,6 +10,7 @@ import {
   updateUserLastActivity,
 } from "@/lib/db/mongodb";
 import { parsePKTDateBoundary, safeDate, toHTMLDateString } from "@/lib/date-utils";
+import { formatPaymentMethodNames } from "@/lib/payment-methods/payment-splits";
 
 type LedgerEntryDoc = {
   _id: ObjectId;
@@ -447,8 +448,7 @@ export async function GET(request: NextRequest) {
         payment.type === "payment-in" ||
         payment.type === "payment_in";
 
-      const methodId = payment.payment_method_id?.toString() || "";
-      const methodName = paymentMethodMap.get(methodId) || (payment.payment_method ? String(payment.payment_method) : "Cash");
+      const methodName = formatPaymentMethodNames(payment, paymentMethodMap, "Cash");
       const paymentNo = payment.payment_number || payment.paymentNumber || payment._id.toString();
 
       const description = isPaymentIn

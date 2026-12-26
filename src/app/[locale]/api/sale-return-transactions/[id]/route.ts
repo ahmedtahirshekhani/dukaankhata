@@ -12,6 +12,12 @@ import {
 import { appendCustomerLedgerEntry, reconcilePartyBalanceServer } from "@/lib/ledger/customer-ledger";
 import { getTodayHTMLDate, parseSafeDate, toHTMLDateString } from "@/lib/date-utils";
 import { requirePermission } from "@/lib/auth/rbac";
+import {
+  assertOutgoingSplitBalances,
+  insertSplitCashTransactions,
+  resolveStoredDocumentPayment,
+  toStoredMethodId,
+} from "@/lib/payment-methods/resolve-document-payment";
 
 interface SaleReturnDoc {
   _id: ObjectId;
@@ -176,13 +182,22 @@ export async function PUT(
       typeof body?.totalAmount === "number"
         ? body.totalAmount
         : parseFloat(body?.totalAmount) || 0;
-    const paidAmount =
+    const paymentAmount = totalAmount;
+    const resolvedPayment = await resolveStoredDocumentPayment({
+      userId: user.id,
+      body,
+      requireAmount: false,
+    });
+    if (!resolvedPayment.ok) {
+      return NextResponse.json({ error: resolvedPayment.error }, { status: 400 });
+    }
+    const paidAmount = resolvedPayment.payment.amount || (
       typeof body?.paidAmount === "number"
         ? body.paidAmount
-        : parseFloat(body?.paidAmount) || 0;
-    const paymentAmount = totalAmount;
+        : parseFloat(body?.paidAmount) || 0
+    );
     const balanceDue = Number((paymentAmount - paidAmount).toFixed(2));
-    const paymentMethodId = body?.paymentMethodId ?? body?.payment_method_id ?? "";
+    const paymentMethodId = resolvedPayment.payment.method || body?.paymentMethodId || body?.payment_method_id || "";
     const paymentRefNo = (body?.paymentRefNo ?? body?.payment_ref_no ?? "")
       .toString()
       .trim();
@@ -252,24 +267,20 @@ export async function PUT(
     }
 
     if (paidAmount > 0) {
-      const pmId = (paymentMethodId || existing.payment_method_id || "cash").toString();
-      const { getServerPaymentMethodBalance } = await import("@/lib/payment-methods/balance-check");
-      const serverBalance = await getServerPaymentMethodBalance({
+      const balanceCheck = await assertOutgoingSplitBalances({
         userId: user.id,
-        paymentMethodId: pmId,
-        excludeTransaction: {
-          amount: Number(existing.paid_amount) || 0,
-          paymentMethodId: existing.payment_method_id?.toString(),
-        },
+        splits: resolvedPayment.splits.length > 0
+          ? resolvedPayment.splits
+          : [{ method: (paymentMethodId || existing.payment_method_id || "cash").toString(), amount: paidAmount }],
+        excludeSource: existing,
       });
-
-      if (paidAmount > serverBalance) {
+      if (!balanceCheck.ok) {
         return NextResponse.json(
           {
             error: "insufficient_balance",
-            message: `Insufficient balance in selected payment method. Available: Rs. ${serverBalance.toFixed(2)}, Required: Rs. ${paidAmount.toFixed(2)}`,
-            availableBalance: serverBalance,
-            requiredAmount: paidAmount,
+            message: balanceCheck.message,
+            availableBalance: balanceCheck.availableBalance,
+            requiredAmount: balanceCheck.requiredAmount,
           },
           { status: 400 }
         );
@@ -375,7 +386,7 @@ export async function PUT(
         
         // Remove old refund transaction from transactions collection
         const transactionsCollection = await getCollection(COLLECTIONS.TRANSACTIONS);
-        await transactionsCollection.deleteOne({ order_id: toObjectId(id) });
+        await transactionsCollection.deleteMany({ order_id: toObjectId(id) });
       }
     }
 
@@ -413,18 +424,16 @@ export async function PUT(
         });
         
         // Add new refund transaction
-        const transactionsCollection = await getCollection(COLLECTIONS.TRANSACTIONS);
-        await transactionsCollection.insertOne({
-          user_id: toObjectId(user.id),
-          amount: paidAmount,
-          status: "completed",
-          category: "selling", // or refund
-          type: "expense", // cash out
+        await insertSplitCashTransactions({
+          userId: user.id,
+          orderId: toObjectId(id),
+          splits: resolvedPayment.splits,
+          amountFallback: paidAmount,
+          methodFallback: paymentMethodId.toString(),
+          category: "selling",
+          type: "expense",
           description: `Refund for sale return #${returnNumber}`,
-          payment_date: date,
-          payment_method_id: isHardcodedMethod ? paymentMethodId : toObjectId(paymentMethodId),
-          order_id: toObjectId(id),
-          created_at: new Date(),
+          paymentDate: date,
         });
       }
     }
@@ -439,9 +448,8 @@ export async function PUT(
       paid_amount: paidAmount,
       balance_due: balanceDue,
       payment_amount: paymentAmount,
-      payment_method_id: isHardcodedMethod
-        ? paymentMethodId
-        : toObjectId(paymentMethodId),
+      payment_method_id: toStoredMethodId(paymentMethodId),
+      splits: resolvedPayment.payment.splits || [],
       payment_ref_no: paymentRefNo,
       invoice_no: invoiceNo,
       invoice_date: invoiceDate,
@@ -584,7 +592,7 @@ export async function DELETE(
         
         // Remove refund transaction from transactions collection
         const transactionsCollection = await getCollection(COLLECTIONS.TRANSACTIONS);
-        await transactionsCollection.deleteOne({ order_id: toObjectId(id) });
+        await transactionsCollection.deleteMany({ order_id: toObjectId(id) });
       }
     }
 

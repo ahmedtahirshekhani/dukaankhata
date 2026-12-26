@@ -5,6 +5,7 @@ import { getCollection, COLLECTIONS, toObjectId, isValidObjectId, updateUserLast
 import { getCurrentUser } from "@/lib/auth/utils";
 import { requirePermission } from "@/lib/auth/rbac";
 import { parsePKTDateBoundary } from "@/lib/date-utils";
+import { formatPaymentMethodNames } from "@/lib/payment-methods/payment-splits";
 
 function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -37,6 +38,15 @@ export async function GET(request: NextRequest) {
 
     const userObjId = toObjectId(user.id);
     const purchaseBillsCollection = await getCollection(COLLECTIONS.PURCHASE_BILLS);
+    const paymentMethodsCollection = await getCollection(COLLECTIONS.PAYMENT_METHODS);
+    const paymentMethods = await paymentMethodsCollection
+      .find({ user_id: userObjId })
+      .project({ _id: 1, bank_name: 1, account_title: 1, name: 1 })
+      .toArray();
+    const paymentMethodMap = new Map<string, string>();
+    paymentMethods.forEach((pm) => {
+      paymentMethodMap.set(pm._id.toString(), pm.bank_name || pm.name || pm.account_title || "Bank");
+    });
 
     // Build Match Query
     const matchQuery: any = {
@@ -360,7 +370,11 @@ export async function GET(request: NextRequest) {
         balance_due: balance,
         is_paid: isPaid,
         status,
-        payment_method_name: bill.payment_method_name || (bill.payment_method_id ? "Direct" : "-"),
+        payment_method_name: formatPaymentMethodNames(
+          bill,
+          paymentMethodMap,
+          bill.payment_method_name || (bill.payment_method_id ? "Direct" : "-"),
+        ),
         description: bill.description || "",
         items_count: items.length,
         total_quantity: items.reduce((sum: number, item: any) => sum + (Number(item.quantity) || 0), 0),

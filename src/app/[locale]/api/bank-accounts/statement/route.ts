@@ -10,6 +10,7 @@ import {
 } from "@/lib/db/mongodb";
 import { ObjectId } from "mongodb";
 import { parsePKTDateBoundary, toHTMLDateString } from "@/lib/date-utils";
+import { getAmountPaidByMethod } from "@/lib/payment-methods/payment-splits";
 
 function escapeRegex(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -148,19 +149,28 @@ export async function GET(request: NextRequest) {
       $or: [
         { 'payment.method': pmStringQuery },
         { payment_method_id: pmStringQuery },
+        { 'payment.splits.method': pmStringQuery },
+        { 'payment.splits.method_id': pmStringQuery },
         ...(isCashAccount ? [
           { 'payment.method': { $in: ['cash', 'Cash', 'CASH', null, ''] } },
           { payment_method_id: { $in: ['cash', 'Cash', 'CASH', null, ''] } },
           { 'payment.method': { $exists: false } },
-          { payment_method_id: { $exists: false } }
+          { payment_method_id: { $exists: false } },
+          { 'payment.splits.method': { $in: ['cash', 'Cash', 'CASH'] } },
         ] : [])
       ]
     };
 
+    const splitMethodQuery = [
+      { payment_method_id: pmStringQuery },
+      { "splits.method": pmStringQuery },
+      { "splits.method_id": pmStringQuery },
+    ];
+
     const ctQuery: any = {
       user_id: userId,
       $or: [
-        { payment_method_id: pmStringQuery },
+        ...splitMethodQuery,
         ...(isCashAccount ? [
           { payment_method_id: { $in: ['cash', 'Cash', 'CASH', null, ''] } },
           { payment_method_id: { $exists: false } }
@@ -171,7 +181,7 @@ export async function GET(request: NextRequest) {
     const pbQuery: any = {
       user_id: userId,
       $or: [
-        { payment_method_id: pmStringQuery },
+        ...splitMethodQuery,
         ...(isCashAccount ? [
           { payment_method_id: { $in: ['cash', 'Cash', 'CASH', null, ''] } },
           { payment_method_id: { $exists: false } }
@@ -182,7 +192,7 @@ export async function GET(request: NextRequest) {
     const srQuery: any = {
       user_id: userId,
       $or: [
-        { payment_method_id: pmStringQuery },
+        ...splitMethodQuery,
         ...(isCashAccount ? [
           { payment_method_id: { $in: ['cash', 'Cash', 'CASH', null, ''] } },
           { payment_method_id: { $exists: false } }
@@ -235,7 +245,7 @@ export async function GET(request: NextRequest) {
       is_deleted: { $ne: true },
       is_delete: { $nin: [1, true, "1"] },
       $or: [
-        { payment_method_id: pmStringQuery },
+        ...splitMethodQuery,
         ...(isCashAccount ? [
           { payment_method_id: { $in: ['cash', 'Cash', 'CASH', null, ''] } },
           { payment_method_id: { $exists: false } }
@@ -288,8 +298,17 @@ export async function GET(request: NextRequest) {
 
     // Payment In (type: payment-in) -> IN
     // Payment Out (type: payment-out) -> OUT
+    const matchesStatementMethod = (method?: string | null) => {
+      const str = (method || "").toString();
+      if (!str) return isCashAccount;
+      if (pmValues.some((v) => v != null && v.toString() === str)) return true;
+      if (isCashAccount && (str.toLowerCase() === "cash" || str === "")) return true;
+      if (isChequeAccount && str.toLowerCase() === "cheque") return true;
+      return false;
+    };
+
     customerTransactions.forEach(t => {
-      const amount = Number(t.payment_amount || t.amount || 0);
+      const amount = getAmountPaidByMethod(t, matchesStatementMethod);
       if (amount > 0) {
         const isPaymentOut = t.type === 'payment-out';
         const voucherNo = t.payment_number || t.paymentNumber || t.voucher_no || t.reference_no || t.invoice_no || null;
@@ -314,7 +333,7 @@ export async function GET(request: NextRequest) {
 
     // Cash Invoices -> IN (if paid via this method)
     orders.forEach(o => {
-      const paidAmount = Number(o.payment?.paid_amount || o.paid_amount || 0);
+      const paidAmount = getAmountPaidByMethod(o, matchesStatementMethod);
       if (paidAmount > 0) {
         const voucherNo = o.invoice_no || o.order_number || null;
         const orderDate = o.sale_date || o.order_date || o.date || o.payment?.paid_date || o.created_at;
@@ -334,7 +353,7 @@ export async function GET(request: NextRequest) {
 
     // Purchase Bills -> OUT
     purchaseBills.forEach(p => {
-      const paidAmount = Number(p.payment?.paid_amount || p.paid_amount || 0);
+      const paidAmount = getAmountPaidByMethod(p, matchesStatementMethod);
       if (paidAmount > 0) {
         const voucherNo = p.bill_no || p.purchase_number || p.purchase_no || null;
         const pbDate = p.payment?.paid_date || p.purchase_date || p.bill_date || p.date || p.created_at;
@@ -354,7 +373,7 @@ export async function GET(request: NextRequest) {
 
     // Sale Returns -> OUT
     saleReturns.forEach(s => {
-      const paidAmount = Number(s.paid_amount || 0);
+      const paidAmount = getAmountPaidByMethod(s, matchesStatementMethod);
       if (paidAmount > 0) {
         const voucherNo = s.return_number || null;
         const srDate = s.date || s.return_date || s.created_at;
@@ -374,7 +393,7 @@ export async function GET(request: NextRequest) {
 
     // Purchase Returns -> IN (refund received from vendor)
     purchaseReturns.forEach(pr => {
-      const receivedAmount = Number(pr.received_amount || 0);
+      const receivedAmount = getAmountPaidByMethod(pr, matchesStatementMethod);
       if (receivedAmount > 0) {
         const voucherNo = pr.return_number || null;
         const prDate = pr.date || pr.return_date || pr.created_at;

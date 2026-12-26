@@ -5,6 +5,7 @@ import { getCollection, COLLECTIONS, toObjectId, isValidObjectId, updateUserLast
 import { getCurrentUser } from "@/lib/auth/utils";
 import { requirePermission } from "@/lib/auth/rbac";
 import { parsePKTDateBoundary } from "@/lib/date-utils";
+import { formatPaymentMethodNames } from "@/lib/payment-methods/payment-splits";
 
 function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -474,23 +475,7 @@ export async function GET(request: NextRequest) {
         order.created_at ||
         new Date().toISOString();
 
-      // Resolve payment method name
-      let paymentMethodName = "-";
-      const rawMethod = order.payment?.method;
-      if (rawMethod) {
-        const methodStr = rawMethod.toString();
-        if (paymentMethodMap.has(methodStr)) {
-          paymentMethodName = paymentMethodMap.get(methodStr)!;
-        } else if (methodStr.toLowerCase() === "cash") {
-          paymentMethodName = "Cash";
-        } else if (methodStr.toLowerCase() === "cheque") {
-          paymentMethodName = "Cheque";
-        } else {
-          paymentMethodName = methodStr;
-        }
-      } else if (paid > 0) {
-        paymentMethodName = "Direct";
-      }
+      const paymentMethodName = formatPaymentMethodNames(order, paymentMethodMap);
 
       const invoiceNumber =
         order.invoice_no ||

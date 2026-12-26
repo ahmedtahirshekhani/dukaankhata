@@ -1,10 +1,10 @@
 import React from "react";
 import { ColumnDef } from "@/components/ui/data-table";
-import { TableRowActions, TableRowActionItem } from "@/components/ui/table-row-actions";
+import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { cn, formatCurrency, maskInvoiceNo } from "@/lib/utils";
 import { formatReadableDate } from "@/lib/date-utils";
-import { Eye } from "lucide-react";
+import { Eye, FilePenIcon, Trash2 } from "lucide-react";
 
 export type Order = {
   id: number | string;
@@ -50,6 +50,7 @@ export type Order = {
     paid_amount: number;
     paid_date: string;
     no_payment_at_all: boolean;
+    splits?: { method: string; amount: number }[];
   } | null;
   customer_notes?: string;
 };
@@ -178,33 +179,51 @@ export function useOrderTableLayout({
         id: "actions",
         header: <div className="text-right">{tCommon("actions")}</div>,
         className: "text-right",
-        cell: (order) => {
-          const extraActions: TableRowActionItem[] = [];
-
-          if (canView) {
-            extraActions.push({
-              label: t("showInvoice"),
-              icon: <Eye className="w-4 h-4" />,
-              onClick: () => {
-                setSelectedInvoiceOrder(order);
-                setInvoiceDialogOpen(true);
-              },
-            });
-          }
-
-          return (
-            <TableRowActions
-              align="right"
-              canEdit={canEdit}
-              canDelete={canDelete}
-              onEdit={() =>
-                router.push(`/${locale}/admin/sales/invoice/new?edit=${order.id}`)
-              }
-              onDelete={() => handleDeleteClick(order)}
-              extraActions={extraActions}
-            />
-          );
-        },
+        cell: (order) => (
+          <div className="flex items-center justify-end gap-1">
+            {canView && (
+              <Button
+                size="icon"
+                variant="ghost"
+                className="h-8 w-8 hover:text-primary hover:bg-primary/10"
+                onClick={() => {
+                  setSelectedInvoiceOrder(order);
+                  setInvoiceDialogOpen(true);
+                }}
+                title={t("showInvoice") || "Show Invoice"}
+              >
+                <Eye className="w-4 h-4" />
+                <span className="sr-only">{t("showInvoice") || "Show Invoice"}</span>
+              </Button>
+            )}
+            {canEdit && (
+              <Button
+                size="icon"
+                variant="ghost"
+                className="h-8 w-8 hover:text-primary hover:bg-primary/10"
+                onClick={() =>
+                  router.push(`/${locale}/admin/sales/invoice/new?edit=${order.id}`)
+                }
+                title={tCommon("edit") || "Edit"}
+              >
+                <FilePenIcon className="w-4 h-4" />
+                <span className="sr-only">{tCommon("edit") || "Edit"}</span>
+              </Button>
+            )}
+            {canDelete && (
+              <Button
+                size="icon"
+                variant="ghost"
+                className="h-8 w-8 text-red-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30"
+                onClick={() => handleDeleteClick(order)}
+                title={tCommon("delete") || "Delete"}
+              >
+                <Trash2 className="w-4 h-4" />
+                <span className="sr-only">{tCommon("delete") || "Delete"}</span>
+              </Button>
+            )}
+          </div>
+        ),
       },
     ],
     [

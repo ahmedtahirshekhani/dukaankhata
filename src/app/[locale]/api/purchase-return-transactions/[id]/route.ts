@@ -23,6 +23,11 @@ import {
   applyPurchaseReturnOutwardServer,
   reversePurchaseReturnOutwardServer,
 } from "@/lib/inventory/valuation-engine";
+import {
+  insertSplitCashTransactions,
+  resolveStoredDocumentPayment,
+  toStoredMethodId,
+} from "@/lib/payment-methods/resolve-document-payment";
 
 interface PurchaseReturnDoc {
   _id: ObjectId;
@@ -208,14 +213,25 @@ export async function PUT(
       typeof body?.totalAmount === "number"
         ? body.totalAmount
         : parseFloat(body?.totalAmount ?? body?.total_amount ?? "0") || 0;
-    const receivedAmount =
+    const resolvedPayment = await resolveStoredDocumentPayment({
+      userId: user.id,
+      body,
+      amountKeys: ["receivedAmount", "received_amount", "paidAmount", "paid_amount"],
+      requireAmount: false,
+    });
+    if (!resolvedPayment.ok) {
+      return NextResponse.json({ error: resolvedPayment.error }, { status: 400 });
+    }
+    const receivedAmount = resolvedPayment.payment.amount || (
       typeof body?.receivedAmount === "number"
         ? body.receivedAmount
-        : parseFloat(body?.receivedAmount ?? body?.received_amount ?? "0") || 0;
+        : parseFloat(body?.receivedAmount ?? body?.received_amount ?? "0") || 0
+    );
     const balanceDue = Number((totalAmount - receivedAmount).toFixed(2));
     const paymentMethodId = (
-      body?.paymentMethodId ??
-      body?.payment_method_id ??
+      resolvedPayment.payment.method ||
+      body?.paymentMethodId ||
+      body?.payment_method_id ||
       ""
     )
       .toString()
@@ -340,9 +356,8 @@ export async function PUT(
           received_amount: receivedAmount,
           balance_due: balanceDue,
           return_amount: totalAmount,
-          payment_method_id: isHardcodedMethod
-            ? paymentMethodId
-            : toObjectId(paymentMethodId),
+          payment_method_id: toStoredMethodId(paymentMethodId),
+          splits: resolvedPayment.payment.splits || [],
           payment_ref_no: paymentRefNo,
           bill_no: billNo,
           bill_date: billDate,
@@ -427,19 +442,16 @@ export async function PUT(
       });
 
       if (receivedAmount > 0) {
-        await transactionsCollection.insertOne({
-          user_id: userObjId,
-          amount: receivedAmount,
-          status: "completed",
+        await insertSplitCashTransactions({
+          userId: user.id,
+          orderId: existing._id,
+          splits: resolvedPayment.splits,
+          amountFallback: receivedAmount,
+          methodFallback: paymentMethodId,
           category: "purchasing",
           type: "income",
           description: `Refund received for purchase return #${returnNumber}`,
-          payment_date: date,
-          payment_method_id: isHardcodedMethod
-            ? paymentMethodId
-            : toObjectId(paymentMethodId),
-          order_id: existing._id,
-          created_at: now,
+          paymentDate: date,
         });
       }
     } catch (txnErr) {

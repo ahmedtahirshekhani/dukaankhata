@@ -46,6 +46,25 @@ export async function GET(request: Request) {
       if (mapped.product_id && typeof mapped.product_id === 'object') mapped.product_id = mapped.product_id.toString();
       if (mapped.source_id && typeof mapped.source_id === 'object') mapped.source_id = mapped.source_id.toString();
       if (mapped.payment_method_id && typeof mapped.payment_method_id === 'object') mapped.payment_method_id = mapped.payment_method_id.toString();
+      if (Array.isArray(mapped.splits)) {
+        mapped.splits = mapped.splits.map((split: any) => ({
+          ...split,
+          method: split?.method && typeof split.method === 'object' ? split.method.toString() : split?.method,
+          method_id: split?.method_id && typeof split.method_id === 'object' ? split.method_id.toString() : split?.method_id,
+        }));
+      }
+      if (mapped.payment && typeof mapped.payment === 'object') {
+        if (mapped.payment.method && typeof mapped.payment.method === 'object') {
+          mapped.payment.method = mapped.payment.method.toString();
+        }
+        if (Array.isArray(mapped.payment.splits)) {
+          mapped.payment.splits = mapped.payment.splits.map((split: any) => ({
+            ...split,
+            method: split?.method && typeof split.method === 'object' ? split.method.toString() : split?.method,
+            method_id: split?.method_id && typeof split.method_id === 'object' ? split.method_id.toString() : split?.method_id,
+          }));
+        }
+      }
       return mapped;
     });
 
