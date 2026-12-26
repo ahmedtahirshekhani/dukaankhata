@@ -1178,9 +1178,9 @@ export default function NewInvoicePage() {
             <ArrowLeftIcon className="h-5 w-5" />
           </Button>
           <div>
-            <h1 className="text-2xl font-bold text-gray-900">{editOrderId ? (t("editInvoice") || "Edit Invoice") : (t("title") || "Create Invoice")}</h1>
+            <h1 className="text-2xl font-bold text-gray-900">{editOrderId ? (t("editInvoice") || "Edit Sale Invoice") : (t("title") || "Create Sale Invoice")}</h1>
             <p className="text-xs text-gray-500 hidden sm:block">
-              {editOrderId ? (t("editInvoiceDescription") || "Modify the details of this invoice") : (t("pageDescription") || "Customer ko Invoice banakar bhejein")}
+              {editOrderId ? (t("editInvoiceDescription") || "Modify the details of this sale invoice") : (t("pageDescription") || "Customer ko Sale Invoice banakar bhejein")}
             </p>
           </div>
         </div>
@@ -1223,7 +1223,7 @@ export default function NewInvoicePage() {
           <Card className="shadow-sm border-0 ring-1 ring-gray-200">
             <CardHeader className="pb-2 border-b border-gray-100 flex flex-row items-center gap-3">
               <div className="bg-primary/10 text-primary w-6 h-6 rounded-full flex items-center justify-center font-bold text-xs">1</div>
-              <CardTitle className="text-lg m-0">{t("invoiceDetails") || "Customer & Invoice Details"}</CardTitle>
+              <CardTitle className="text-lg m-0">{t("invoiceDetails") || "Customer & Sale Invoice Details"}</CardTitle>
             </CardHeader>
             <CardContent className="pt-3">
               <div className="grid grid-cols-1 md:grid-cols-4 gap-3 mb-3">
@@ -1443,7 +1443,7 @@ export default function NewInvoicePage() {
         <div className="xl:col-span-1 space-y-2">
           <Card className="shadow-sm border-0 ring-1 ring-gray-200 sticky top-3">
             <CardHeader className="pb-2">
-              <CardTitle className="text-lg">{t("invoiceSummary") || "Invoice Summary"}</CardTitle>
+              <CardTitle className="text-lg">{t("invoiceSummary") || "Sale Invoice Summary"}</CardTitle>
             </CardHeader>
             <CardContent>
               <div className="space-y-2">
@@ -1503,7 +1503,7 @@ export default function NewInvoicePage() {
                   {t("asaanTip") || "Asaan Tip"}
                 </div>
                 <p className="text-xs text-gray-600 leading-relaxed">
-                  {t("asaanTipText") || "Pehle Customer select karein, phir items add karein aur Save Invoice par click karein."}
+                  {t("asaanTipText") || "Pehle Customer select karein, phir items add karein aur Save Sale Invoice par click karein."}
                 </p>
               </div>
             </CardContent>

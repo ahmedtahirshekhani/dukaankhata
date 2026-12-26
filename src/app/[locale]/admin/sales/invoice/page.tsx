@@ -216,7 +216,7 @@ export default function OrdersPage() {
 
       setDeleteConfirmOpen(false);
       setOrderToDelete(null);
-      toast.success(t("orderDeletedSuccess") || "Invoice deleted successfully");
+      toast.success(t("orderDeletedSuccess") || "Sale Invoice deleted successfully");
     } catch (err) {
       console.error("Delete order error:", err);
       const errMsg = err instanceof Error ? err.message : "Failed to delete invoice";
@@ -250,7 +250,7 @@ export default function OrdersPage() {
   return (
     <div className="flex-1 space-y-4 w-full mx-auto animate-in fade-in duration-300">
       <PageHeader
-        title={t("title") || "Invoices"}
+        title={t("title") || "Sale Invoices"}
         description={t("pageDescription") || "Track and manage your invoices"}
         mobileActionsRows={1}
         actions={

@@ -813,7 +813,7 @@ export function InvoicePreviewDialog({
     try {
       const setup = getPrintPageSetup(printFormat);
       const html = buildPrintHtml(
-        invoiceNo || "Invoice",
+        invoiceNo || "Sale Invoice",
         invoiceRef.current.outerHTML,
         printFormat,
       );

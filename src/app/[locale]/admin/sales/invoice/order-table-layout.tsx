@@ -94,7 +94,7 @@ export function useOrderTableLayout({
       },
       {
         id: "invoice_no",
-        header: t("invoiceNo") || "Invoice #",
+        header: t("invoiceNo") || "Sale Invoice #",
         accessorKey: "invoice_no",
         sortable: true,
         cell: (order) => (
@@ -190,10 +190,10 @@ export function useOrderTableLayout({
                   setSelectedInvoiceOrder(order);
                   setInvoiceDialogOpen(true);
                 }}
-                title={t("showInvoice") || "Show Invoice"}
+                title={t("showInvoice") || "Show Sale Invoice"}
               >
                 <Eye className="w-4 h-4" />
-                <span className="sr-only">{t("showInvoice") || "Show Invoice"}</span>
+                <span className="sr-only">{t("showInvoice") || "Show Sale Invoice"}</span>
               </Button>
             )}
             {canEdit && (
@@ -254,7 +254,7 @@ export function useOrderTableLayout({
             <div className="flex justify-between items-start gap-2">
               <div className="flex flex-col items-start gap-0.5 min-w-0">
                 <span className="text-[11px] text-muted-foreground">
-                  {t("invoiceNo") || "Invoice #"}
+                  {t("invoiceNo") || "Sale Invoice #"}
                 </span>
                 <h3 className="font-semibold text-sm truncate">
                   {maskInvoiceNo(order.invoice_no || `ORD-${order.id}`)}

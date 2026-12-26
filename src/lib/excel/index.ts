@@ -590,12 +590,12 @@ export function exportSaleReportToExcel(
     { Metric: "Total Sales", Value: `Rs. ${Math.round(summary.totalSales || 0).toLocaleString()}` },
     { Metric: "Total Received", Value: `Rs. ${Math.round(summary.totalReceived || 0).toLocaleString()}` },
     { Metric: "Balance Due (Outstanding)", Value: `Rs. ${Math.round(summary.totalBalanceDue || 0).toLocaleString()}` },
-    { Metric: "Total Invoices Count", Value: summary.totalInvoicesCount || 0 },
+    { Metric: "Total Sale Invoices Count", Value: summary.totalInvoicesCount || 0 },
     { Metric: "Total Items Sold", Value: summary.totalItemsSold || 0 },
-    { Metric: "Average Invoice Value", Value: `Rs. ${Math.round(summary.averageInvoiceValue || 0).toLocaleString()}` },
-    { Metric: "Fully Paid Invoices", Value: summary.fullyPaidCount || 0 },
-    { Metric: "Partially Paid Invoices", Value: summary.partialCount || 0 },
-    { Metric: "Unpaid Invoices", Value: summary.unpaidCount || 0 },
+    { Metric: "Average Sale Invoice Value", Value: `Rs. ${Math.round(summary.averageInvoiceValue || 0).toLocaleString()}` },
+    { Metric: "Fully Paid Sale Invoices", Value: summary.fullyPaidCount || 0 },
+    { Metric: "Partially Paid Sale Invoices", Value: summary.partialCount || 0 },
+    { Metric: "Unpaid Sale Invoices", Value: summary.unpaidCount || 0 },
   ];
   const summarySheet = XLSX.utils.json_to_sheet(summaryData);
   summarySheet["!cols"] = [{ wch: 30 }, { wch: 25 }];
@@ -604,7 +604,7 @@ export function exportSaleReportToExcel(
   // 2. Invoices Sheet
   const invoicesData = invoices.map((inv, index) => ({
     "#": index + 1,
-    "Invoice #": inv.invoice_number || "-",
+    "Sale Invoice #": inv.invoice_number || "-",
     Date: formatStatementDate(inv.invoice_date || inv.created_at),
     "Party": inv.customer_name || "-",
     Quantity: inv.total_quantity ?? inv.items?.reduce((s, i) => s + (Number(i.quantity) || 0), 0) ?? inv.items_count ?? 0,
@@ -620,7 +620,7 @@ export function exportSaleReportToExcel(
   const invoicesSheet = XLSX.utils.json_to_sheet(invoicesData);
   invoicesSheet["!cols"] = [
     { wch: 6 },  // #
-    { wch: 18 }, // Invoice #
+    { wch: 18 }, // Sale Invoice #
     { wch: 14 }, // Date
     { wch: 24 }, // Party
     { wch: 12 }, // Quantity
@@ -656,7 +656,7 @@ export function exportPartyWiseReportToExcel(
     { Metric: "Net Receivables (Parties Owe Us)", Value: `Rs. ${Math.round(summary.totalNetReceivable || 0).toLocaleString()}` },
     { Metric: "Net Payables (We Owe Parties)", Value: `Rs. ${Math.round(summary.totalNetPayable || 0).toLocaleString()}` },
     { Metric: "Total Parties Active", Value: summary.totalPartiesCount || 0 },
-    { Metric: "Total Invoices Count", Value: summary.totalInvoicesCount || 0 },
+    { Metric: "Total Sale Invoices Count", Value: summary.totalInvoicesCount || 0 },
     { Metric: "Total Bills Count", Value: summary.totalBillsCount || 0 },
   ];
   const summarySheet = XLSX.utils.json_to_sheet(summaryData);
@@ -675,7 +675,7 @@ export function exportPartyWiseReportToExcel(
     "Paid (Rs.)": Math.round(p.total_paid || 0),
     "Net Balance (Rs.)": Math.round(p.net_balance || 0),
     "Balance Status": p.net_balance > 0 ? "Receivable" : p.net_balance < 0 ? "Payable" : "Settled",
-    "Invoices Count": p.invoices_count || 0,
+    "Sale Invoices Count": p.invoices_count || 0,
     "Bills Count": p.bills_count || 0,
     "Last Transaction Date": p.last_transaction_date ? formatStatementDate(p.last_transaction_date) : "-",
   }));
@@ -692,7 +692,7 @@ export function exportPartyWiseReportToExcel(
     { wch: 16 }, // Paid
     { wch: 18 }, // Net Balance
     { wch: 16 }, // Balance Status
-    { wch: 14 }, // Invoices Count
+    { wch: 14 }, // Sale Invoices Count
     { wch: 14 }, // Bills Count
     { wch: 20 }, // Last Transaction Date
   ];
@@ -722,7 +722,7 @@ export function exportPartyWiseByModeToExcel(
     { Metric: isSale ? "Total Received" : "Total Paid", Value: `Rs. ${Math.round(summary.totalPaid || 0).toLocaleString()}` },
     { Metric: "Total Balance Due", Value: `Rs. ${Math.round(summary.totalBalanceDue || 0).toLocaleString()}` },
     { Metric: "Total Parties", Value: summary.totalPartiesCount || 0 },
-    { Metric: isSale ? "Total Invoices" : "Total Bills", Value: summary.totalTransactionsCount || 0 },
+    { Metric: isSale ? "Total Sale Invoices" : "Total Bills", Value: summary.totalTransactionsCount || 0 },
   ];
   const summarySheet = XLSX.utils.json_to_sheet(summaryData);
   summarySheet["!cols"] = [{ wch: 30 }, { wch: 25 }];
@@ -736,7 +736,7 @@ export function exportPartyWiseByModeToExcel(
     [isSale ? "Total Sales (Rs.)" : "Total Purchases (Rs.)"]: Math.round(item.total_amount || 0),
     [isSale ? "Received (Rs.)" : "Paid (Rs.)"]: Math.round(item.paid_amount || 0),
     "Balance Due (Rs.)": Math.round(item.balance_due || 0),
-    [isSale ? "Invoices Count" : "Bills Count"]: item.transactions_count || 0,
+    [isSale ? "Sale Invoices Count" : "Bills Count"]: item.transactions_count || 0,
     "Last Transaction Date": item.last_date ? formatStatementDate(item.last_date) : "-",
   }));
 
@@ -834,7 +834,7 @@ export function exportStockValuationLedgerToExcel(
         "#": index + 1,
         "Date & Time": m.type === "opening_stock" ? formatStatementDate(m.date) : formatStatementDateTime(m.date),
         "Type": typeName,
-        "Ref / Invoice #": m.refNo || "-",
+        "Ref / Sale Invoice #": m.refNo || "-",
         "Party / Detail": m.partyName || "-",
         "Qty": qty,
         "Unit Cost (Rs.)": unitCost,
@@ -849,7 +849,7 @@ export function exportStockValuationLedgerToExcel(
       "#": index + 1,
       "Date & Time": m.type === "opening_stock" ? formatStatementDate(m.date) : formatStatementDateTime(m.date),
       "Type": typeName,
-      "Ref / Invoice #": m.refNo || "-",
+      "Ref / Sale Invoice #": m.refNo || "-",
       "Party / Detail": m.partyName || "-",
       "Qty": qty,
       "Unit Cost (Rs.)": unitCost,

@@ -473,7 +473,7 @@ export default function ProfitabilityReportPage() {
                       <td colSpan={2} className="font-bold py-3 px-4 sm:px-6 text-sm sm:text-base text-foreground">{tProfit("operatingIncome") || "Operating Income"}</td>
                     </tr>
                     <tr className="border-b">
-                      <td className="py-2.5 px-6 sm:px-10 text-muted-foreground">Invoices / Orders</td>
+                      <td className="py-2.5 px-6 sm:px-10 text-muted-foreground">Sale Invoices / Orders</td>
                       <td className="text-right py-2.5 px-4 sm:px-6 font-medium">{formatCurrency(summary.ordersRevenue || 0)}</td>
                     </tr>
                     <tr className="border-b">
@@ -609,7 +609,7 @@ export default function ProfitabilityReportPage() {
             </PdfTableRow>
             <PdfTableRow>
               <PdfTableCell width="70%" style={{ padding: "5.5px 12px 5.5px 24px", color: "#475569" }}>
-                {tProfit("invoicesOrders") || "Invoices / Orders"}
+                {tProfit("invoicesOrders") || "Sale Invoices / Orders"}
               </PdfTableCell>
               <PdfTableCell width="30%" align="right" style={{ padding: "5.5px 12px", textAlign: "right", fontWeight: 500, whiteSpace: "nowrap" }}>
                 {formatCurrency(summary.ordersRevenue || 0)}

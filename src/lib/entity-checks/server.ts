@@ -203,7 +203,7 @@ export async function checkPartyHasTransactionsServer(options: {
   }
 
   const details: string[] = [];
-  if (counts.orders > 0) details.push(`${counts.orders} Sales Invoice(s)`);
+  if (counts.orders > 0) details.push(`${counts.orders} Sale Invoice(s)`);
   if (counts.purchaseBills > 0) details.push(`${counts.purchaseBills} Purchase Bill(s)`);
   if (counts.saleReturns > 0) details.push(`${counts.saleReturns} Sale Return(s)`);
   if (counts.partyTransactions > 0) details.push(`${counts.partyTransactions} Payment(s)`);
@@ -386,7 +386,7 @@ export async function checkProductHasTransactionsServer(options: {
   }
 
   const details: string[] = [];
-  if (counts.orders > 0) details.push(`${counts.orders} Sales Invoice(s)`);
+  if (counts.orders > 0) details.push(`${counts.orders} Sale Invoice(s)`);
   if (counts.orderItems > 0 && counts.orders === 0) details.push(`${counts.orderItems} Order Item(s)`);
   if (counts.purchaseBills > 0) details.push(`${counts.purchaseBills} Purchase Bill(s)`);
   if (counts.saleReturns > 0) details.push(`${counts.saleReturns} Sale Return(s)`);

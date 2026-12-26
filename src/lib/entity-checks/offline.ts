@@ -191,7 +191,7 @@ export async function checkPartyHasTransactionsOffline(
   }
 
   const details: string[] = [];
-  if (counts.orders > 0) details.push(`${counts.orders} Sales Invoice(s)`);
+  if (counts.orders > 0) details.push(`${counts.orders} Sale Invoice(s)`);
   if (counts.purchaseBills > 0) details.push(`${counts.purchaseBills} Purchase Bill(s)`);
   if (counts.saleReturns > 0) details.push(`${counts.saleReturns} Sale Return(s)`);
   if (counts.purchaseReturns > 0) details.push(`${counts.purchaseReturns} Purchase Return(s)`);
@@ -367,7 +367,7 @@ export async function checkProductHasTransactionsOffline(
   }
 
   const details: string[] = [];
-  if (counts.orders > 0) details.push(`${counts.orders} Sales Invoice(s)`);
+  if (counts.orders > 0) details.push(`${counts.orders} Sale Invoice(s)`);
   if (counts.purchaseBills > 0) details.push(`${counts.purchaseBills} Purchase Bill(s)`);
   if (counts.saleReturns > 0) details.push(`${counts.saleReturns} Sale Return(s)`);
   if (counts.purchaseReturns > 0) details.push(`${counts.purchaseReturns} Purchase Return(s)`);

@@ -30,8 +30,8 @@
       "chosenIconUrl": "https://www.dukaankhata.app/icons/icon-192x192.png"
     },
     {
-      "name": "New Invoice",
-      "shortName": "Invoice",
+      "name": "New Sale Invoice",
+      "shortName": "Sale Invoice",
       "url": "/en/admin/sales/invoice/new",
       "chosenIconUrl": "https://www.dukaankhata.app/icons/icon-192x192.png"
     }

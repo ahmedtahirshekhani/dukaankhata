@@ -192,7 +192,7 @@ export default function QuotationViewClient({ id }: { id: string }) {
                 setErrorDialog({
                     open: true,
                     title: tCommon("success"),
-                    message: `Quotation converted to Sale successfully! Invoice No: ${data.invoiceNo}`,
+                    message: `Quotation converted to Sale successfully! Sale Invoice No: ${data.invoiceNo}`,
                     isSuccess: true,
                 });
                 fetchQuotation();

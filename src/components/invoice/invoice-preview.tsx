@@ -480,13 +480,13 @@ export const InvoicePreview = forwardRef<HTMLDivElement, InvoicePreviewProps>(
                         color: "#475569",
                         marginBottom: "6px",
                       }}>
-                        {t("invoiceDetails") || "Invoice Details"}
+                        {t("invoiceDetails") || "Sale Invoice Details"}
                       </div>
                       <table style={{ marginLeft: "auto", borderCollapse: "collapse", fontSize: "13px" }}>
                         <tbody>
                           <tr>
                             <td style={{ color: "#334155", paddingRight: "16px", paddingBottom: "4px", whiteSpace: "nowrap" }}>
-                              {t("invoiceNoLabel") || "Invoice No:"}
+                              {t("invoiceNoLabel") || "Sale Invoice No:"}
                             </td>
                             <td style={{ fontWeight: 700, color: "#0f172a", paddingBottom: "4px", whiteSpace: "nowrap" }}>
                               {invoiceNo}

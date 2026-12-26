@@ -39,7 +39,7 @@ const stepVideos = [
   },
   {
     id: "5",
-    title: "Invoices kese Create krein | Desktop",
+    title: "Sale Invoices kese Create krein | Desktop",
     url: "https://www.youtube.com/watch?v=3FiRE5URbn4&list=PLt2XPtP0TX29bzn7G_IWOPAgHlL_1JQXh&index=6",
   },
   {
