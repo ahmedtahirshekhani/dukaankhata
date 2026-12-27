@@ -947,7 +947,7 @@ export function InvoicePreviewDialog({
                       onClick={handlePrintInvoice}
                       variant="outline"
                       size="sm"
-                      className="w-full text-[11px] h-8"
+                      className="w-full text-xs sm:text-[11px] h-10 sm:h-8"
                       disabled={isPrinting || isCreatingOrder}
                     >
                       {isPrinting ? (
@@ -961,7 +961,7 @@ export function InvoicePreviewDialog({
                       onClick={handleDownloadPdf}
                       variant="default"
                       size="sm"
-                      className="w-full text-[11px] h-8"
+                      className="w-full text-xs sm:text-[11px] h-10 sm:h-8"
                       disabled={isDownloading || isCreatingOrder}
                     >
                       {isDownloading ? (
@@ -976,7 +976,7 @@ export function InvoicePreviewDialog({
                     onClick={onWhatsApp || handleDefaultWhatsApp}
                     variant="outline"
                     size="sm"
-                    className="w-full text-[11px] h-8 mt-2"
+                    className="w-full text-xs sm:text-[11px] h-10 sm:h-8 mt-2"
                     disabled={isSendingWhatsAppFinal || disableWhatsApp}
                   >
                     {isSendingWhatsAppFinal ? (
@@ -1052,7 +1052,7 @@ export function InvoicePreviewDialog({
                           onClick={handlePrintInvoice}
                           variant="outline"
                           size="sm"
-                          className="w-full text-[11px] h-8"
+                          className="w-full text-xs sm:text-[11px] h-10 sm:h-8"
                           disabled={isPrinting}
                         >
                           {isPrinting ? (
@@ -1066,7 +1066,7 @@ export function InvoicePreviewDialog({
                           onClick={handleDownloadPdf}
                           variant="outline"
                           size="sm"
-                          className="w-full text-[11px] h-8"
+                          className="w-full text-xs sm:text-[11px] h-10 sm:h-8"
                           disabled={isDownloading}
                         >
                           {isDownloading ? (
@@ -1081,7 +1081,7 @@ export function InvoicePreviewDialog({
                         onClick={onWhatsApp || handleDefaultWhatsApp}
                         variant="outline"
                         size="sm"
-                        className="w-full text-[11px] h-8 mt-2"
+                        className="w-full text-xs sm:text-[11px] h-10 sm:h-8 mt-2"
                         disabled={isSendingWhatsAppFinal || disableWhatsApp}
                       >
                         {isSendingWhatsAppFinal ? (

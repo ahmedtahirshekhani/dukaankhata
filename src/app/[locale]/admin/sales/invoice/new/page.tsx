@@ -1165,36 +1165,36 @@ export default function NewInvoicePage() {
   };
 
   return (
-    <div className="bg-gray-50 min-h-screen">
+    <div className="bg-gray-50 min-h-screen pb-24 md:pb-0">
       {/* Header */}
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3 mb-3 bg-white p-3 rounded-lg shadow-sm">
-        <div className="flex items-center gap-2 w-full md:w-auto">
+        <div className="flex items-center gap-2 w-full md:w-auto min-w-0">
           <Button
             variant="ghost"
             size="icon"
             onClick={() => router.push(`/${locale}/admin/sales/invoice`)}
-            className="shrink-0 h-8 w-8 text-gray-500 hover:text-gray-900"
+            className="shrink-0 h-10 w-10 md:h-8 md:w-8 text-gray-500 hover:text-gray-900"
           >
             <ArrowLeftIcon className="h-5 w-5" />
           </Button>
-          <div>
-            <h1 className="text-2xl font-bold text-gray-900">{editOrderId ? (t("editInvoice") || "Edit Sale Invoice") : (t("title") || "Create Sale Invoice")}</h1>
+          <div className="min-w-0">
+            <h1 className="text-xl sm:text-2xl font-bold text-gray-900 leading-tight">{editOrderId ? (t("editInvoice") || "Edit Sale Invoice") : (t("title") || "Create Sale Invoice")}</h1>
             <p className="text-xs text-gray-500 hidden sm:block">
               {editOrderId ? (t("editInvoiceDescription") || "Modify the details of this sale invoice") : (t("pageDescription") || "Customer ko Sale Invoice banakar bhejein")}
             </p>
           </div>
         </div>
-        <div className="grid grid-cols-3 md:flex items-center gap-1.5 sm:gap-2 w-full md:w-auto mt-2 md:mt-0">
+        <div className="hidden md:flex items-center gap-2 w-auto">
           <Button 
             variant="outline" 
-            className="w-full text-[10px] sm:text-xs h-8 px-1 sm:px-3 md:w-auto"
+            className="text-xs h-8 px-3"
             onClick={handleClear}
           >
             <span className="text-gray-600">{tCommon("clear") || "Clear"}</span>
           </Button>
           <Button
             variant="outline"
-            className="w-full text-[10px] sm:text-xs h-8 px-1 sm:px-3 md:w-auto text-primary border-primary hover:bg-primary/5 hover:text-primary"
+            className="text-xs h-8 px-3 text-primary border-primary hover:bg-primary/5 hover:text-primary"
             onClick={() => setShowInvoicePreview(true)}
           >
             {t("preview") || "Preview"}
@@ -1202,7 +1202,7 @@ export default function NewInvoicePage() {
           <Button
             onClick={handleSaveOrder}
             disabled={isCreatingOrder}
-            className="w-full text-[10px] sm:text-xs h-8 px-1 sm:px-3 md:w-auto bg-primary text-white hover:bg-primary/90"
+            className="text-xs h-8 px-3 bg-primary text-white hover:bg-primary/90"
           >
             {isCreatingOrder ? (
               <>
@@ -1210,7 +1210,7 @@ export default function NewInvoicePage() {
                 {t("creatingOrder") || tCommon("saving") || "Saving..."}
               </>
             ) : (
-              editOrderId ? (t("updateInvoice") || "Update") : (t("saveInvoice") || "Save")
+              editOrderId ? (t("updateInvoice") || "Update") : (t("saveInvoice") || "Add Sale")
             )}
           </Button>
         </div>
@@ -1221,13 +1221,13 @@ export default function NewInvoicePage() {
         <div className="xl:col-span-3 space-y-2">
           {/* Section 1: Customer & Invoice Details */}
           <Card className="shadow-sm border-0 ring-1 ring-gray-200">
-            <CardHeader className="pb-2 border-b border-gray-100 flex flex-row items-center gap-3">
+            <CardHeader className="p-4 pb-2 border-b border-gray-100 flex flex-row items-center gap-3">
               <div className="bg-primary/10 text-primary w-6 h-6 rounded-full flex items-center justify-center font-bold text-xs">1</div>
-              <CardTitle className="text-lg m-0">{t("invoiceDetails") || "Customer & Sale Invoice Details"}</CardTitle>
+              <CardTitle className="text-base sm:text-lg m-0">{t("invoiceDetails") || "Customer & Sale Invoice Details"}</CardTitle>
             </CardHeader>
-            <CardContent className="pt-3">
-              <div className="grid grid-cols-1 md:grid-cols-4 gap-3 mb-3">
-                <div className="space-y-3">
+            <CardContent className="p-4 pt-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 mb-1">
+                <div className="space-y-2 sm:col-span-2 xl:col-span-1">
                   <Label htmlFor="customer" className="text-xs font-semibold text-gray-700">
                     {t("customer")} <span className="text-red-500">*</span>
                   </Label>
@@ -1238,7 +1238,7 @@ export default function NewInvoicePage() {
                           handleSelectCustomer(val, customer as Customer | undefined)
                         }
                         placeholder={t("selectCustomer")}
-                        className="w-full h-8 text-xs"
+                        className="w-full min-h-10 sm:min-h-8 text-sm sm:text-xs"
                         filterActiveOnly={true}
                         enableSearch={true}
                         searchPlaceholder={t("searchCustomer") || "Search customer..."}
@@ -1246,7 +1246,7 @@ export default function NewInvoicePage() {
                       />
                   </div>
                 </div>
-                <div className="space-y-3">
+                <div className="space-y-2">
                   <Label htmlFor="invoice-no" className="text-xs font-semibold text-gray-700">
                     {t("invoiceNo")}
                   </Label>
@@ -1260,22 +1260,22 @@ export default function NewInvoicePage() {
                       setTimeout(() => target.select(), 0);
                     }}
                     placeholder="INV-001"
-                    className="h-8 text-xs"
+                    className="h-10 sm:h-8 text-sm sm:text-xs"
                   />
                 </div>
 
-                <div className="space-y-3">
+                <div className="space-y-2">
                   <Label htmlFor="sale-date" className="text-xs font-semibold text-gray-700">
                     {t("invoiceDate")} <span className="text-red-500">*</span>
                   </Label>
                   <DatePicker
                     value={selectedDate}
                     onChange={(val) => setSelectedDate(val)}
-                    className="h-8 text-xs bg-white"
+                    className="h-10 sm:h-8 text-sm sm:text-xs bg-white"
                   />
                 </div>
 
-                <div className="space-y-3">
+                <div className="space-y-2">
                   <Label htmlFor="due-date-section" className="text-xs font-semibold text-gray-700">
                     {t("dueDate")}
                   </Label>
@@ -1283,19 +1283,19 @@ export default function NewInvoicePage() {
                     value={dueDate}
                     onChange={(val) => setDueDate(val)}
                     disabled={!addDueDate}
-                    className="h-8 text-xs bg-white"
+                    className="h-10 sm:h-8 text-sm sm:text-xs bg-white"
                   />
-                  <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-3 min-h-10 sm:min-h-0">
                     <input
                       type="checkbox"
                       id="add-due-date"
                       checked={addDueDate}
                       onChange={(e) => setAddDueDate(e.target.checked)}
-                      className="w-4 h-4 rounded border-gray-300 text-primary focus:ring-primary"
+                      className="w-5 h-5 sm:w-4 sm:h-4 rounded border-gray-300 text-primary focus:ring-primary"
                     />
                     <Label
                       htmlFor="add-due-date"
-                      className="text-xs text-gray-600 font-normal cursor-pointer"
+                      className="text-sm sm:text-xs text-gray-600 font-normal cursor-pointer"
                     >
                       {t("addDueDate")}
                     </Label>
@@ -1307,11 +1307,11 @@ export default function NewInvoicePage() {
 
           {/* Section 2: Items Add Karein */}
           <Card className="shadow-sm border-0 ring-1 ring-gray-200">
-            <CardHeader className="pb-2 border-b border-gray-100 flex flex-row items-center gap-3">
+            <CardHeader className="p-4 pb-2 border-b border-gray-100 flex flex-row items-center gap-3">
               <div className="bg-primary/10 text-primary w-6 h-6 rounded-full flex items-center justify-center font-bold text-xs">2</div>
-              <CardTitle className="text-lg m-0">{t("addItems")}</CardTitle>
+              <CardTitle className="text-base sm:text-lg m-0">{t("addItems")}</CardTitle>
             </CardHeader>
-            <CardContent className="pt-3 p-0 md:p-3 md:pt-3">
+            <CardContent className="p-3 sm:p-4 pt-3">
               <ItemSelectTable
                 selectedProducts={selectedProducts}
                 handleQuantityChange={handleQuantityChange}
@@ -1332,14 +1332,14 @@ export default function NewInvoicePage() {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           {/* Section 3: Notes (Optional) */}
           <Card className="shadow-sm border-0 ring-1 ring-gray-200">
-            <CardHeader className="pb-2 border-b border-gray-100 flex flex-row items-center gap-3">
+            <CardHeader className="p-4 pb-2 border-b border-gray-100 flex flex-row items-center gap-3">
               <div className="bg-primary/10 text-primary w-6 h-6 rounded-full flex items-center justify-center font-bold text-xs">3</div>
-              <CardTitle className="text-lg m-0">{t("notesOptional") || "Notes (Optional)"}</CardTitle>
+              <CardTitle className="text-base sm:text-lg m-0">{t("notesOptional") || "Notes (Optional)"}</CardTitle>
             </CardHeader>
-            <CardContent className="pt-3">
+            <CardContent className="p-4 pt-3">
               <textarea
                 placeholder={t("notesPlaceholder") || "Koi note likhein..."}
-                className="w-full min-h-[60px] rounded-lg border border-gray-200 bg-gray-50 px-3 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary resize-y"
+                className="w-full min-h-[88px] sm:min-h-[60px] rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-sm sm:text-xs focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary resize-y"
                 value={customerNotes}
                 onChange={(e) => setCustomerNotes(e.target.value)}
               />
@@ -1349,23 +1349,23 @@ export default function NewInvoicePage() {
 
           {/* Section 4: Total Aur Payment */}
           <Card className="shadow-sm border-0 ring-1 ring-gray-200">
-            <CardHeader className="pb-2 border-b border-gray-100 flex flex-row items-center gap-3">
+            <CardHeader className="p-4 pb-2 border-b border-gray-100 flex flex-row items-center gap-3">
               <div className="bg-primary/10 text-primary w-6 h-6 rounded-full flex items-center justify-center font-bold text-xs">4</div>
-              <CardTitle className="text-lg m-0">{t("totalAurPayment") || "Total Aur Payment"}</CardTitle>
+              <CardTitle className="text-base sm:text-lg m-0">{t("totalAurPayment") || "Total Aur Payment"}</CardTitle>
             </CardHeader>
-            <CardContent className="pt-3">
+            <CardContent className="p-4 pt-3">
               <div className="space-y-2">
                 <div className="flex justify-between items-center py-1.5 border-b border-gray-100">
-                  <span className="text-xs text-gray-600 font-medium">{t("subTotal")}</span>
-                  <span className="text-xs font-semibold text-gray-900">Rs. {Math.round(total)}</span>
+                  <span className="text-sm sm:text-xs text-gray-600 font-medium">{t("subTotal")}</span>
+                  <span className="text-sm sm:text-xs font-semibold text-gray-900">Rs. {Math.round(total)}</span>
                 </div>
 
-                <div className="flex justify-between items-center py-1.5 border-b border-gray-100">
-                  <span className="text-xs text-gray-600 font-medium w-1/3">{t("discount")}</span>
-                  <div className="flex gap-3 w-2/3">
+                <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-2 py-1.5 border-b border-gray-100">
+                  <span className="text-sm sm:text-xs text-gray-600 font-medium">{t("discount")}</span>
+                  <div className="flex gap-2 w-full sm:w-2/3">
                     <NumericInput
                       placeholder="0"
-                      className="flex-1 h-8 text-xs"
+                      className="flex-1 h-10 sm:h-8 text-sm sm:text-xs"
                       value={overallDiscount || ""}
                       onChange={(e) => handleOverallDiscountInputChange(e.target.value)}
                     />
@@ -1373,7 +1373,7 @@ export default function NewInvoicePage() {
                       value={overallDiscountType}
                       onValueChange={(val) => handleOverallDiscountTypeChange(val as "value" | "percentage")}
                     >
-                      <SelectTrigger className="w-24 h-8 text-xs bg-white">
+                      <SelectTrigger className="w-24 h-10 sm:h-8 text-sm sm:text-xs bg-white">
                         <SelectValue placeholder={t("pkr")} />
                       </SelectTrigger>
                       <SelectContent>
@@ -1384,11 +1384,11 @@ export default function NewInvoicePage() {
                   </div>
                 </div>
 
-                <div className="flex justify-between items-center py-1.5 border-b border-gray-100">
-                  <span className="text-xs text-gray-600 font-medium w-1/3">{t("shippingCharges") || "Shipping / Charges"}</span>
+                <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-2 py-1.5 border-b border-gray-100">
+                  <span className="text-sm sm:text-xs text-gray-600 font-medium">{t("shippingCharges") || "Shipping / Charges"}</span>
                   <NumericInput
                     placeholder="0"
-                    className="w-2/3 h-8 text-xs"
+                    className="w-full sm:w-2/3 h-10 sm:h-8 text-sm sm:text-xs"
                     value={shippingCharges || ""}
                     onChange={(e) => {
                       const value = parseFloat(e.target.value);
@@ -1403,9 +1403,9 @@ export default function NewInvoicePage() {
                 </div>
 
                 <div className="space-y-2 pt-3">
-                  <div className="flex justify-between items-start gap-3">
-                    <span className="text-xs text-gray-600 font-medium w-1/3 pt-2">{t("paymentMethod")}</span>
-                    <div className="w-2/3">
+                  <div className="flex flex-col gap-2">
+                    <span className="text-sm sm:text-xs text-gray-600 font-medium">{t("paymentMethod")}</span>
+                    <div className="w-full">
                       <InvoicePaymentLines
                         lines={paymentLines}
                         onChange={setPaymentLines}
@@ -1442,10 +1442,10 @@ export default function NewInvoicePage() {
         {/* Sidebar (Right Column) */}
         <div className="xl:col-span-1 space-y-2">
           <Card className="shadow-sm border-0 ring-1 ring-gray-200 sticky top-3">
-            <CardHeader className="pb-2">
-              <CardTitle className="text-lg">{t("invoiceSummary") || "Sale Invoice Summary"}</CardTitle>
+            <CardHeader className="p-4 pb-2">
+              <CardTitle className="text-base sm:text-lg">{t("invoiceSummary") || "Sale Invoice Summary"}</CardTitle>
             </CardHeader>
-            <CardContent>
+            <CardContent className="p-4 pt-0">
               <div className="space-y-2">
                 <div className="flex justify-between text-xs text-gray-600">
                   <span>{t("items")}</span>
@@ -1503,11 +1503,44 @@ export default function NewInvoicePage() {
                   {t("asaanTip") || "Asaan Tip"}
                 </div>
                 <p className="text-xs text-gray-600 leading-relaxed">
-                  {t("asaanTipText") || "Pehle Customer select karein, phir items add karein aur Save Sale Invoice par click karein."}
+                  {t("asaanTipText") || "Pehle Customer select karein, phir items add karein aur Add Sale par click karein."}
                 </p>
               </div>
             </CardContent>
           </Card>
+        </div>
+      </div>
+
+      <div className="md:hidden fixed bottom-0 left-0 right-0 z-30 border-t bg-white/95 backdrop-blur-sm p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+        <div className="grid grid-cols-3 gap-2">
+          <Button
+            variant="outline"
+            className="h-11 text-sm px-2"
+            onClick={handleClear}
+          >
+            <span className="text-gray-600">{tCommon("clear") || "Clear"}</span>
+          </Button>
+          <Button
+            variant="outline"
+            className="h-11 text-sm px-2 text-primary border-primary hover:bg-primary/5 hover:text-primary"
+            onClick={() => setShowInvoicePreview(true)}
+          >
+            {t("preview") || "Preview"}
+          </Button>
+          <Button
+            onClick={handleSaveOrder}
+            disabled={isCreatingOrder}
+            className="h-11 text-sm px-2 bg-primary text-white hover:bg-primary/90 whitespace-nowrap"
+          >
+            {isCreatingOrder ? (
+              <>
+                <Loader2Icon className="h-4 w-4 mr-1 animate-spin" />
+                {tCommon("saving") || "Saving..."}
+              </>
+            ) : (
+              editOrderId ? (tCommon("update") || "Update") : (t("saveInvoice") || "Add Sale")
+            )}
+          </Button>
         </div>
       </div>
 

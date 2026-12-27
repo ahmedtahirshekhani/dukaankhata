@@ -89,7 +89,7 @@ export function ItemSelectTable({
   return (
     <div className="w-full">
       {/* Desktop Table View */}
-      <div className="hidden md:block overflow-x-auto custom-scrollbar">
+      <div className="hidden lg:block overflow-x-auto custom-scrollbar">
         <Table className="text-xs w-full">
           <TableHeader className="bg-gray-50/50">
             <TableRow>
@@ -243,7 +243,7 @@ export function ItemSelectTable({
       </div>
 
       {/* Add Item Row - Desktop */}
-      <div className="hidden md:flex mt-2 items-center">
+      <div className="hidden lg:flex mt-2 items-center">
         <div className={showQtyType && showDiscount ? "w-[24%]" : "w-[34%]"}>
           <ProductDropdown
             resetOnChange
@@ -266,12 +266,12 @@ export function ItemSelectTable({
       </div>
 
       {/* Mobile Card View */}
-      <div className="md:hidden space-y-2">
+      <div className="lg:hidden space-y-3">
         {selectedProducts.map((product) => (
-          <Card key={product.id} className="p-2 border">
-            <div className="space-y-1.5">
-              <div className="flex justify-between items-start gap-1">
-                <div className="flex-1">
+          <Card key={product.id} className="p-3 border">
+            <div className="space-y-3">
+              <div className="flex justify-between items-start gap-2">
+                <div className="min-w-0 flex-1">
                   <ProductDropdown
                     resetOnChange={false}
                     value={String(product.id)}
@@ -281,11 +281,13 @@ export function ItemSelectTable({
                       }
                     }}
                     placeholder={product.name}
-                    className="w-full h-7 text-xs"
+                    enableSearch={true}
+                    searchPlaceholder={tCommon("searchProduct") || "Search product..."}
+                    className="w-full h-10 text-sm"
                   />
-                  {product.description && (
-                    <p className="text-[10px] text-muted-foreground mt-0.5 px-1 leading-tight">
-                      {truncateDescription(product.description, 40)}
+                  {product.description && product.description !== product.name && (
+                    <p className="text-xs text-muted-foreground mt-1 px-1 leading-tight">
+                      {truncateDescription(product.description, 80)}
                     </p>
                   )}
                 </div>
@@ -293,15 +295,15 @@ export function ItemSelectTable({
                   variant="ghost"
                   size="sm"
                   onClick={() => handleRemoveProduct(product.id)}
-                  className="h-7 w-7 p-0 text-red-500 shrink-0"
+                  className="h-10 w-10 p-0 text-red-500 shrink-0"
                 >
                   <XIcon className="w-4 h-4" />
                 </Button>
               </div>
 
-              <div className="grid grid-cols-2 gap-2 text-xs pt-1">
+              <div className="grid grid-cols-2 gap-3 text-sm">
                 <div>
-                  <p className="text-[10px] text-muted-foreground mb-0.5">
+                  <p className="text-xs text-muted-foreground mb-1">
                     {displayPriceLabel}
                   </p>
                   <NumericInput
@@ -310,25 +312,25 @@ export function ItemSelectTable({
                       handleSellPriceChange(product.id, e.target.value)
                     }
                     onBlur={() => handleSellPriceBlur(product.id)}
-                    className="w-full h-7 text-xs"
+                    className="w-full h-10 text-sm"
                   />
                 </div>
                 <div>
-                  <p className="text-[10px] text-muted-foreground mb-0.5">
+                  <p className="text-xs text-muted-foreground mb-1">
                     {t("qty") || "Qty"} & {t("uom") || "UOM"}
                   </p>
-                  <div className="flex gap-1">
+                  <div className="flex gap-1.5">
                     <NumericInput
                       value={product.quantityInput ?? String(product.quantity ?? 1)}
                       onChange={(e) => {
                         handleQuantityChange(product.id, e.target.value);
                       }}
                       onBlur={() => handleQuantityBlur(product.id)}
-                      className="w-full h-7 p-1 text-xs"
+                      className="w-full h-10 p-1 text-sm"
                     />
                     {!isUomMissing(product) ? (
                       <Select disabled>
-                        <SelectTrigger className="w-16 h-7 text-xs bg-gray-50 px-1 text-muted-foreground font-medium shrink-0 cursor-not-allowed">
+                        <SelectTrigger className="w-[4.5rem] h-10 text-xs bg-gray-50 px-1 text-muted-foreground font-medium shrink-0 cursor-not-allowed">
                           <SelectValue placeholder={formatUomDisplay(product.unit_of_measurement)} />
                         </SelectTrigger>
                       </Select>
@@ -337,7 +339,7 @@ export function ItemSelectTable({
                         value={product.unit_of_measurement || ""}
                         onValueChange={(val) => handleUomChange?.(product.id, val)}
                       >
-                        <SelectTrigger className="w-20 h-7 text-xs bg-amber-50/70 border-amber-300 text-amber-900 font-medium px-1 shrink-0">
+                        <SelectTrigger className="w-20 h-10 text-xs bg-amber-50/70 border-amber-300 text-amber-900 font-medium px-1 shrink-0">
                           <SelectValue placeholder={t("selectUom") || "UOM"} />
                         </SelectTrigger>
                         <SelectContent className="max-h-56 custom-scrollbar">
@@ -354,9 +356,9 @@ export function ItemSelectTable({
               </div>
 
               {showQtyType && (
-                <div className="grid grid-cols-2 gap-2 text-xs">
+                <div className="grid grid-cols-2 gap-3 text-sm">
                   <div>
-                    <p className="text-[10px] text-muted-foreground mb-0.5">
+                    <p className="text-xs text-muted-foreground mb-1">
                       {t("qtyType") || "Type"}
                     </p>
                     <Select
@@ -368,7 +370,7 @@ export function ItemSelectTable({
                         )
                       }
                     >
-                      <SelectTrigger className="w-full h-7 text-xs bg-white">
+                      <SelectTrigger className="w-full h-10 text-sm bg-white">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -379,8 +381,8 @@ export function ItemSelectTable({
                   </div>
                   {showDiscount && (
                     <div>
-                      <p className="text-[10px] text-muted-foreground mb-0.5">{t("discount") || "Discount"}</p>
-                      <div className="flex items-center gap-1">
+                      <p className="text-xs text-muted-foreground mb-1">{t("discount") || "Discount"}</p>
+                      <div className="flex items-center gap-1.5">
                         <NumericInput
                           placeholder="0"
                           value={product.discount ?? ""}
@@ -390,7 +392,7 @@ export function ItemSelectTable({
                               parseFloat(e.target.value || "0"),
                             )
                           }
-                          className="h-7 text-xs p-1"
+                          className="h-10 text-sm p-1 flex-1 min-w-0"
                         />
                         <Select
                           value={product.discountType || "value"}
@@ -401,7 +403,7 @@ export function ItemSelectTable({
                             )
                           }
                         >
-                          <SelectTrigger className="w-14 h-7 text-xs px-1">
+                          <SelectTrigger className="w-16 h-10 text-xs px-1 shrink-0">
                             <SelectValue placeholder={t("pkr") || "PKR"} />
                           </SelectTrigger>
                           <SelectContent>
@@ -416,9 +418,9 @@ export function ItemSelectTable({
               )}
 
               {!showQtyType && showDiscount && (
-                <div className="pt-1">
-                  <p className="text-[10px] text-muted-foreground mb-0.5">{t("discount") || "Discount"}</p>
-                  <div className="flex items-center gap-1">
+                <div>
+                  <p className="text-xs text-muted-foreground mb-1">{t("discount") || "Discount"}</p>
+                  <div className="flex items-center gap-1.5">
                     <NumericInput
                       placeholder="0"
                       value={product.discount ?? ""}
@@ -428,7 +430,7 @@ export function ItemSelectTable({
                           parseFloat(e.target.value || "0"),
                         )
                       }
-                      className="h-7 text-xs p-1 flex-1"
+                      className="h-10 text-sm p-1 flex-1"
                     />
                     <Select
                       value={product.discountType || "value"}
@@ -439,7 +441,7 @@ export function ItemSelectTable({
                         )
                       }
                     >
-                      <SelectTrigger className="w-16 h-7 text-xs px-1">
+                      <SelectTrigger className="w-16 h-10 text-xs px-1">
                         <SelectValue placeholder={t("pkr") || "PKR"} />
                       </SelectTrigger>
                       <SelectContent>
@@ -451,11 +453,11 @@ export function ItemSelectTable({
                 </div>
               )}
 
-              <div className="pt-1.5 border-t flex justify-between items-center mt-1.5">
-                <p className="text-xs font-medium text-muted-foreground">
+              <div className="pt-2 border-t flex justify-between items-center">
+                <p className="text-sm font-medium text-muted-foreground">
                   {t("amount") || "Amount"}
                 </p>
-                <p className="font-bold text-xs whitespace-nowrap">
+                <p className="font-bold text-sm whitespace-nowrap">
                   Rs. {Math.floor(calculateLineTotal(product))}
                 </p>
               </div>
@@ -464,7 +466,7 @@ export function ItemSelectTable({
         ))}
 
         {/* Add Item - Mobile */}
-        <div className="mt-2">
+        <div>
           <ProductDropdown
             resetOnChange
             value={""}
@@ -474,13 +476,13 @@ export function ItemSelectTable({
             }}
             placeholder={
               <div className="flex items-center gap-1.5 text-primary font-medium">
-                <PlusCircle className="h-3.5 w-3.5" />
+                <PlusCircle className="h-4 w-4" />
                 {selectedProducts.length > 0 ? (t("addAnotherItem") || "Add Another Item") : (t("addItem") || "Add Item")}
               </div>
             }
             enableSearch={true}
             searchPlaceholder={tCommon("searchProduct") || "Search product..."}
-            className="h-8 text-xs"
+            className="h-11 text-sm"
           />
         </div>
       </div>

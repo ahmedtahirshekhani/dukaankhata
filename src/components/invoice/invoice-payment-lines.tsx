@@ -82,7 +82,7 @@ export function InvoicePaymentLines({
   return (
     <div className="space-y-2">
       {lines.map((line, index) => (
-        <div key={line.key} className="flex items-center gap-2">
+        <div key={line.key} className="flex items-start gap-2">
           <div className="min-w-0 flex-1">
             <PaymentMethodDropdown
               value={line.method}
@@ -124,7 +124,7 @@ export function InvoicePaymentLines({
               updateLine(line.key, { amount: clamped });
             }}
             placeholder="0"
-            className="w-24 h-8 text-xs font-semibold"
+            className="w-20 sm:w-24 h-10 sm:h-8 text-sm sm:text-xs font-semibold shrink-0"
           />
 
           {isSplit && (
@@ -132,7 +132,7 @@ export function InvoicePaymentLines({
               type="button"
               variant="ghost"
               size="icon"
-              className="h-8 w-8 shrink-0 text-gray-500"
+              className="h-10 w-10 sm:h-8 sm:w-8 shrink-0 text-gray-500"
               onClick={() => removeLine(line.key)}
               aria-label={t("removePaymentMethod")}
             >
@@ -146,7 +146,7 @@ export function InvoicePaymentLines({
         type="button"
         variant="ghost"
         size="sm"
-        className="h-8 px-2 text-xs text-primary"
+        className="h-10 sm:h-8 px-2 text-sm sm:text-xs text-primary"
         onClick={addLine}
       >
         <Plus className="h-3.5 w-3.5 mr-1" />

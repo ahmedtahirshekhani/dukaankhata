@@ -107,9 +107,9 @@ export function DataTable<T>({
     <Card className={cn("flex flex-col flex-1 p-2.5 sm:p-4 shadow-sm", className)}>
       <CardHeader className="p-0 mb-4 space-y-3">
         {(onSearchChange || toolbarActions) && (
-          <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 w-full">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center justify-between gap-2.5 sm:gap-3 w-full">
             {onSearchChange && (
-              <div className="relative min-w-[200px] flex-1 sm:max-w-xs">
+              <div className="relative min-w-0 w-full sm:min-w-[200px] flex-1 sm:max-w-xs">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
                 <Input
                   placeholder={searchPlaceholder || tCommon("search")}

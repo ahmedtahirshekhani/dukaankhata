@@ -185,7 +185,7 @@ export function useOrderTableLayout({
               <Button
                 size="icon"
                 variant="ghost"
-                className="h-8 w-8 hover:text-primary hover:bg-primary/10"
+                className="h-10 w-10 sm:h-8 sm:w-8 hover:text-primary hover:bg-primary/10"
                 onClick={() => {
                   setSelectedInvoiceOrder(order);
                   setInvoiceDialogOpen(true);
@@ -200,7 +200,7 @@ export function useOrderTableLayout({
               <Button
                 size="icon"
                 variant="ghost"
-                className="h-8 w-8 hover:text-primary hover:bg-primary/10"
+                className="h-10 w-10 sm:h-8 sm:w-8 hover:text-primary hover:bg-primary/10"
                 onClick={() =>
                   router.push(`/${locale}/admin/sales/invoice/new?edit=${order.id}`)
                 }
@@ -214,7 +214,7 @@ export function useOrderTableLayout({
               <Button
                 size="icon"
                 variant="ghost"
-                className="h-8 w-8 text-red-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30"
+                className="h-10 w-10 sm:h-8 sm:w-8 text-red-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30"
                 onClick={() => handleDeleteClick(order)}
                 title={tCommon("delete") || "Delete"}
               >
@@ -256,10 +256,10 @@ export function useOrderTableLayout({
                 <span className="text-[11px] text-muted-foreground">
                   {t("invoiceNo") || "Sale Invoice #"}
                 </span>
-                <h3 className="font-semibold text-sm truncate">
+                <h3 className="font-semibold text-sm break-words">
                   {maskInvoiceNo(order.invoice_no || `ORD-${order.id}`)}
                 </h3>
-                <span className="bg-muted text-[10px] text-muted-foreground px-1.5 py-0.5 rounded font-mono mt-0.5">
+                <span className="bg-muted text-[10px] text-muted-foreground px-1.5 py-0.5 rounded font-mono mt-0.5 break-all">
                   {order.invoice_no || `ORD-${order.id}`}
                 </span>
               </div>
@@ -271,7 +271,7 @@ export function useOrderTableLayout({
 
             <div className="pt-2 border-t border-border space-y-2 text-xs">
               <div className="flex justify-between items-center gap-2">
-                <p className="font-medium text-foreground truncate min-w-0">
+                <p className="font-medium text-foreground min-w-0 break-words">
                   <span className="text-muted-foreground">{t("customer") || "Party"}:</span>{" "}
                   <span className="font-semibold">{order.customer?.name || "-"}</span>
                 </p>
