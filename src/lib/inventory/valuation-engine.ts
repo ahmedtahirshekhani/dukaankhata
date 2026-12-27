@@ -1,6 +1,7 @@
 import { getCollection, COLLECTIONS, toObjectId, isValidObjectId } from "@/lib/db/mongodb";
 import { ValuationMethod } from "@/types/inventory";
 import { calculateMovingAverage, calculateMovingAverageWithPrior, roundToPrecision } from "@/lib/inventory/valuation-calc";
+import { combinePKTDateWithCreatedTime, toHTMLDateString } from "@/lib/date-utils";
 
 export { calculateMovingAverage, calculateMovingAverageWithPrior, roundToPrecision };
 
@@ -152,9 +153,9 @@ export async function applyPurchaseInwardServer(options: {
         updated_at: new Date(),
       });
 
-      // Auto-reconcile past unfulfilled/oversold sales in chronological order (Vyapar style)
+      // Full chronological FIFO resequencing so backdated/edited purchases update all prior sales & COGS
       if (valuationMethod === "fifo") {
-        await reconcileUnfulfilledSalesForProduct({
+        await resequenceProductFIFOBatchesServer({
           userId,
           productId: prodIdStr,
         });
@@ -300,13 +301,18 @@ export async function reconcileUnfulfilledSalesForProduct(options: {
         item.unfulfilled_quantity = deficitQty;
         item.is_oversold = deficitQty > 0;
 
+        // Deficit fallback cost: use the last consumed batch's cost (current FIFO cost), never a stale blended cost
+        const lastSplitCost = Number(currentSplits[currentSplits.length - 1]?.cost_price) || 0;
+        const deficitUnitCost = lastSplitCost > 0 ? lastSplitCost : fallbackCost;
+        item.unfulfilled_cost_price = deficitQty > 0 ? deficitUnitCost : 0;
+
         // Recalculate total_cogs
         const splitsCostTotal = currentSplits.reduce((acc: number, sp: any) => acc + (Number(sp.total_cost) || 0), 0);
-        const unfulfilledFallback = roundToPrecision(deficitQty * fallbackCost, 2);
+        const unfulfilledFallback = roundToPrecision(deficitQty * deficitUnitCost, 2);
         const newTotalCogs = roundToPrecision(splitsCostTotal + unfulfilledFallback, 2);
 
         item.total_cogs = newTotalCogs;
-        item.cost_price = itemQty > 0 ? roundToPrecision(newTotalCogs / itemQty, 2) : fallbackCost;
+        item.cost_price = itemQty > 0 ? roundToPrecision(newTotalCogs / itemQty, 2) : deficitUnitCost;
 
         orderModified = true;
       }
@@ -469,8 +475,9 @@ export async function reversePurchaseInwardServer(options: {
     cost_price?: number;
     unit_price?: number;
   }>;
+  skipResequenceProductIds?: Set<string>;
 }): Promise<void> {
-  const { userId, billId, items } = options;
+  const { userId, billId, items, skipResequenceProductIds } = options;
   if (!items || !Array.isArray(items) || items.length === 0) return;
 
   const productsCollection = await getCollection(COLLECTIONS.PRODUCTS);
@@ -618,6 +625,13 @@ export async function reversePurchaseInwardServer(options: {
       { _id: toObjectId(prodIdStr), user_id: toObjectId(userId) },
       { $set: updateFields }
     );
+
+    if (valuationMethod === "fifo" && !skipResequenceProductIds?.has(prodIdStr)) {
+      await resequenceProductFIFOBatchesServer({
+        userId,
+        productId: prodIdStr,
+      });
+    }
   }
 }
 
@@ -644,6 +658,7 @@ export async function consumeBatchesOnSaleServer(options: {
   total_cogs: number;
   remaining_unfulfilled_qty: number;
   effective_unit_cost: number;
+  unfulfilled_cost_price: number;
 }> {
   const { userId, productId, saleQty, fallbackCostPrice = 0 } = options;
   const batchesCollection = await getCollection(COLLECTIONS.INVENTORY_BATCHES);
@@ -654,6 +669,7 @@ export async function consumeBatchesOnSaleServer(options: {
       total_cogs: 0,
       remaining_unfulfilled_qty: 0,
       effective_unit_cost: fallbackCostPrice,
+      unfulfilled_cost_price: 0,
     };
   }
 
@@ -712,19 +728,23 @@ export async function consumeBatchesOnSaleServer(options: {
     );
   }
 
-  // If sale quantity exceeded available batches (e.g. overselling), use fallback cost
+  // If sale quantity exceeded available batches (e.g. overselling), use the last consumed batch's cost (or fallback)
+  const lastConsumedCost = Number(consumedBatches[consumedBatches.length - 1]?.cost_price) || 0;
+  const deficitUnitCost = lastConsumedCost > 0 ? lastConsumedCost : fallbackCostPrice;
+
   if (unfulfilledQty > 0) {
-    const unfulfilledCost = roundToPrecision(unfulfilledQty * fallbackCostPrice, 2);
+    const unfulfilledCost = roundToPrecision(unfulfilledQty * deficitUnitCost, 2);
     totalCogs += unfulfilledCost;
   }
 
-  const effectiveUnitCost = saleQty > 0 ? roundToPrecision(totalCogs / saleQty, 2) : fallbackCostPrice;
+  const effectiveUnitCost = saleQty > 0 ? roundToPrecision(totalCogs / saleQty, 2) : deficitUnitCost;
 
   return {
     consumed_batches: consumedBatches,
     total_cogs: roundToPrecision(totalCogs, 2),
     remaining_unfulfilled_qty: unfulfilledQty,
     effective_unit_cost: effectiveUnitCost,
+    unfulfilled_cost_price: unfulfilledQty > 0 ? deficitUnitCost : 0,
   };
 }
 
@@ -885,19 +905,29 @@ export async function resequenceProductFIFOBatchesServer(options: {
   }
   const fallbackCost = Number(product.cost_price ?? product.purchase_price) || 0;
 
-  // 1. Fetch all inward batches for this product, ordered chronologically (oldest first)
+  // 1. Fetch all inward batches for this product, ordered chronologically (Opening Stock first, then PKT day ASC, then created_at ASC)
   const batches = await batchesCollection
     .find({
       user_id: uId,
-      product_id: pId,
+      product_id: { $in: [pId, productId] },
       is_delete: { $ne: true },
     })
-    .sort({ batch_date: 1, created_at: 1 })
     .toArray();
 
-  if (batches.length === 0) {
-    return { success: true, resequencedBatchesCount: 0, resequencedOrdersCount: 0 };
-  }
+  batches.sort((a: any, b: any) => {
+    const isOpeningA = a.source_type === "opening_stock" || a.batch_number === "OPENING";
+    const isOpeningB = b.source_type === "opening_stock" || b.batch_number === "OPENING";
+    if (isOpeningA && !isOpeningB) return -1;
+    if (!isOpeningA && isOpeningB) return 1;
+
+    const dayA = toHTMLDateString(a.batch_date || a.created_at) || "";
+    const dayB = toHTMLDateString(b.batch_date || b.created_at) || "";
+    if (dayA !== dayB) return dayA.localeCompare(dayB);
+
+    const createdA = new Date(a.created_at || a.batch_date || 0).getTime();
+    const createdB = new Date(b.created_at || b.batch_date || 0).getTime();
+    return createdA - createdB;
+  });
 
   // Reset in-memory batch state
   for (const b of batches) {
@@ -916,7 +946,7 @@ export async function resequenceProductFIFOBatchesServer(options: {
   const adjustments = await stockAdjustmentsCollection
     .find({
       user_id: uId,
-      product_id: pId,
+      product_id: { $in: [pId, productId] },
       action_type: "reduce",
       stock_type: "available",
       is_delete: { $ne: true },
@@ -1009,13 +1039,16 @@ export async function resequenceProductFIFOBatchesServer(options: {
     });
   }
 
-  // Sort chronologically (oldest sale/reduction first)
+  // Sort chronologically (PKT calendar day first, then creation time)
   outwardEvents.sort((a, b) => {
-    const da = a.date.getTime();
-    const db = b.date.getTime();
-    if (da !== db) return da - db;
+    const dayA = toHTMLDateString(a.date) || "";
+    const dayB = toHTMLDateString(b.date) || "";
+    if (dayA !== dayB) return dayA.localeCompare(dayB);
     return a.createdAt.getTime() - b.createdAt.getTime();
   });
+
+  const latestBatchCost =
+    batches.length > 0 ? Number(batches[batches.length - 1]?.cost_price) || 0 : 0;
 
   const modifiedOrders = new Map<string, any>();
   const modifiedAdjustments = new Map<string, any>();
@@ -1055,11 +1088,20 @@ export async function resequenceProductFIFOBatchesServer(options: {
       it.unfulfilled_quantity = neededQty;
       it.is_oversold = neededQty > 0;
 
+      const lastSplitCost = Number(splits[splits.length - 1]?.cost_price) || 0;
+      const deficitUnitCost =
+        lastSplitCost > 0
+          ? lastSplitCost
+          : latestBatchCost > 0
+          ? latestBatchCost
+          : fallbackCost;
+      it.unfulfilled_cost_price = neededQty > 0 ? deficitUnitCost : 0;
+
       const splitsCostTotal = splits.reduce((acc: number, sp: any) => acc + (Number(sp.total_cost) || 0), 0);
-      const unfulfilledFallback = roundToPrecision(neededQty * fallbackCost, 2);
+      const unfulfilledFallback = roundToPrecision(neededQty * deficitUnitCost, 2);
       const newTotalCogs = roundToPrecision(splitsCostTotal + unfulfilledFallback, 2);
       it.total_cogs = newTotalCogs;
-      it.cost_price = event.quantity > 0 ? roundToPrecision(newTotalCogs / event.quantity, 2) : fallbackCost;
+      it.cost_price = event.quantity > 0 ? roundToPrecision(newTotalCogs / event.quantity, 2) : deficitUnitCost;
 
       modifiedOrders.set(order._id.toString(), order);
     } else if (event.type === "adjustment") {
@@ -1130,17 +1172,20 @@ export async function resequenceProductFIFOBatchesServer(options: {
     );
   }
 
-  // 8. Update product's cost_price to the oldest unexhausted active batch (standard FIFO)
+  // 8. Update product's cost_price to the oldest unexhausted active batch (or latest batch if all depleted)
   const activeBatch = batches.find((b: any) => Number(b.remaining_quantity) > 0);
-  if (activeBatch && Number(activeBatch.cost_price) > 0) {
-    const fifoCost = Number(activeBatch.cost_price);
+  const resolvedFifoCost =
+    activeBatch && Number(activeBatch.cost_price) > 0
+      ? Number(activeBatch.cost_price)
+      : latestBatchCost;
+  if (resolvedFifoCost > 0) {
     await productsCollection.updateOne(
       { _id: pId },
       {
         $set: {
-          cost_price: fifoCost,
-          cost_price_str: fifoCost.toString(),
-          purchase_price: fifoCost,
+          cost_price: resolvedFifoCost,
+          cost_price_str: resolvedFifoCost.toString(),
+          purchase_price: resolvedFifoCost,
           updated_at: new Date(),
         },
       }
@@ -1431,17 +1476,7 @@ export async function calculateProductDynamicSalesValuation(options: {
   ]);
 
   const getExactTimestamp = (dateVal: any, createdAtVal: any): Date => {
-    if (!dateVal && !createdAtVal) return new Date();
-    const base = dateVal ? new Date(dateVal) : new Date(createdAtVal);
-    if (isNaN(base.getTime())) return createdAtVal ? new Date(createdAtVal) : new Date();
-
-    if (createdAtVal) {
-      const created = new Date(createdAtVal);
-      if (!isNaN(created.getTime())) {
-        base.setHours(created.getHours(), created.getMinutes(), created.getSeconds(), created.getMilliseconds());
-      }
-    }
-    return base;
+    return combinePKTDateWithCreatedTime(dateVal, createdAtVal);
   };
 
   interface RawMovement {
@@ -1454,6 +1489,7 @@ export async function calculateProductDynamicSalesValuation(options: {
     outwardQty: number;
     unitRate: number;
     costPrice: number;
+    unfulfilledCostPrice?: number;
     totalAmount: number;
     batchSplits?: any[];
   }
@@ -1520,7 +1556,11 @@ export async function calculateProductDynamicSalesValuation(options: {
   const earliestTx = validTxDates.length > 0 ? Math.min(...validTxDates) : Date.now();
   const openingDate = new Date(earliestTx);
 
-  if (initialOpeningQty <= 0) {
+  const hasExplicitOpeningField =
+    ((product as any).initial_quantity !== undefined && (product as any).initial_quantity !== null) ||
+    ((product as any).opening_stock !== undefined && (product as any).opening_stock !== null);
+
+  if (initialOpeningQty <= 0 && !openingBatch && !hasExplicitOpeningField) {
     const totalPurchased = purchaseBills.reduce((acc, b) => {
       const matched = (b.items || []).filter(
         (it: any) =>
@@ -1624,6 +1664,7 @@ export async function calculateProductDynamicSalesValuation(options: {
         outwardQty: qty,
         unitRate: price,
         costPrice,
+        unfulfilledCostPrice: Number(it.unfulfilled_cost_price) || 0,
         totalAmount: Math.round(qty * price * 100) / 100,
         batchSplits: splits || [],
       });
@@ -1818,17 +1859,25 @@ export async function calculateProductDynamicSalesValuation(options: {
       }
     }
   } else {
-    // FIFO mode: use batch splits
+    // FIFO mode: use batch splits + any unfulfilled deficit COGS
     for (const m of rawMovements) {
       if (m.type === "sale") {
         const splits = m.batchSplits || [];
         let saleCogs = 0;
         if (splits.length > 0) {
-          saleCogs = splits.reduce(
+          const fulfilledQty = splits.reduce((acc: number, s: any) => acc + (Number(s.quantity) || 0), 0);
+          const splitsCogs = splits.reduce(
             (acc: number, s: any) =>
               acc + (Number(s.total_cost) || Number(s.quantity) * Number(s.cost_price)),
             0
           );
+          const unfulfilledQty = Math.max(0, roundToPrecision(m.outwardQty - fulfilledQty, 5));
+          const lastSplitCost = Number(splits[splits.length - 1]?.cost_price) || 0;
+          const deficitRate =
+            (m.unfulfilledCostPrice && m.unfulfilledCostPrice > 0)
+              ? m.unfulfilledCostPrice
+              : (lastSplitCost > 0 ? lastSplitCost : (Number(product.cost_price ?? product.purchase_price) || m.costPrice));
+          saleCogs = roundToPrecision(splitsCogs + unfulfilledQty * deficitRate, 2);
         } else {
           saleCogs = roundToPrecision(m.outwardQty * m.costPrice, 2);
         }

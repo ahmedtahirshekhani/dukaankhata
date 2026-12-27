@@ -9,7 +9,7 @@ import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import Link from "next/link";
 import { ArrowLeft, Download, FileText, Loader2, Printer, Replace } from "lucide-react";
-import { formatCurrencyString } from "@/lib/utils";
+import { capitalizeShopName, formatCurrencyString } from "@/lib/utils";
 import { formatUomDisplay } from "@/lib/uom";
 import { formatReadableDate } from "@/lib/date-utils";
 import { ErrorDialog } from "@/components/dialogs/error-dialog";
@@ -109,7 +109,7 @@ export default function QuotationViewClient({ id }: { id: string }) {
                 const cachedEmail = typeof window !== "undefined" ? localStorage.getItem(`companyEmail_${wsId}`) : null;
 
                 setBranding({
-                    name: cachedName || "Dukan Khata",
+                    name: capitalizeShopName(cachedName) || "Dukan Khata",
                     address: cachedAddress || "Karachi, Pakistan",
                     phone: cachedPhone || "",
                     email: cachedEmail || "",
@@ -122,7 +122,7 @@ export default function QuotationViewClient({ id }: { id: string }) {
                 if (res.ok) {
                     const data = await res.json();
                     
-                    const name = data.companyName || "Dukan Khata";
+                    const name = capitalizeShopName(data.companyName) || "Dukan Khata";
                     const address = data.companyAddress || "Karachi, Pakistan";
                     const phone = data.companyPhone || "";
                     const email = data.companyEmail || "";
@@ -192,7 +192,7 @@ export default function QuotationViewClient({ id }: { id: string }) {
                 setErrorDialog({
                     open: true,
                     title: tCommon("success"),
-                    message: `Quotation converted to Sale successfully! Invoice No: ${data.invoiceNo}`,
+                    message: `Quotation converted to Sale successfully! Sale Invoice No: ${data.invoiceNo}`,
                     isSuccess: true,
                 });
                 fetchQuotation();

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getCollection, COLLECTIONS, toObjectId, isValidObjectId } from "@/lib/db/mongodb";
 import { getCurrentSession } from "@/lib/auth/utils";
+import { capitalizeShopName } from "@/lib/utils";
 import bcrypt from "bcryptjs";
 
 export async function GET(req: Request) {
@@ -32,11 +33,11 @@ export async function GET(req: Request) {
         : invite.owner_id;
       let shop = await shopsColl.findOne({ _id: ownerIdObj });
       if (shop?.name) {
-        shopName = shop.name;
+        shopName = capitalizeShopName(shop.name);
       } else {
         const owner = await usersColl.findOne({ _id: ownerIdObj });
         if (owner?.company_name) {
-          shopName = owner.company_name;
+          shopName = capitalizeShopName(owner.company_name);
         }
       }
     }

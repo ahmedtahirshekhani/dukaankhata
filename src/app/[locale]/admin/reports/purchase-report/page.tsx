@@ -17,7 +17,7 @@ import { ReportStatusBadge } from "@/components/reports/report-status-badge";
 import { ReportMobileCard } from "@/components/reports/report-mobile-card";
 import { exportReportToPdf } from "@/lib/report-pdf-generator";
 import { exportPurchaseReportToExcel } from "@/lib/excel";
-import { formatCurrency, formatStatementDate } from "@/lib/utils";
+import { capitalizeShopName, formatCurrency, formatStatementDate } from "@/lib/utils";
 import { toHTMLDateString } from "@/lib/date-utils";
 import { useDebounce } from "@/hooks/use-debounce";
 import { usePermissions } from "@/hooks/use-permissions";
@@ -102,7 +102,7 @@ export default function PurchaseReportPage() {
         if (res.ok) {
           const data = await res.json();
           setBranding({
-            name: data.companyName || "",
+            name: capitalizeShopName(data.companyName || ""),
             address: data.companyAddress || "",
             phone: data.companyPhone || "",
             email: data.companyEmail || "",

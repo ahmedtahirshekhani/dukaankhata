@@ -83,7 +83,7 @@ export function useDashboardTableLayout({
     () => [
       {
         id: "invoiceNo",
-        header: tDash("invoiceNo") || "Invoice No",
+        header: tDash("invoiceNo") || "Sale Invoice No",
         cell: (row) => (
           <div className="flex flex-col items-start gap-0.5">
             <span className="font-medium">{maskInvoiceNo(row.invoiceNo)}</span>

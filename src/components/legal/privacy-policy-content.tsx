@@ -91,7 +91,7 @@ export function PrivacyPolicyContent() {
               adjustments
             </li>
             <li>
-              Invoices, quotations, counter sales, sale returns, purchase bills,
+              Sale Invoices, quotations, counter sales, sale returns, purchase bills,
               and purchase returns
             </li>
             <li>Payments in and out, expenses, and bank account records</li>
@@ -170,7 +170,7 @@ export function PrivacyPolicyContent() {
           <ul>
             <li>Create and authenticate your account and keep you signed in</li>
             <li>
-              Provide shop ledgers, invoices, reports, staff access, sync, and
+              Provide shop ledgers, sale invoices, reports, staff access, sync, and
               other product features
             </li>
             <li>
@@ -256,7 +256,7 @@ export function PrivacyPolicyContent() {
             </li>
           </ul>
           <p className="mt-3">
-            We do not share your customer lists or invoices with unrelated
+            We do not share your customer lists or sale invoices with unrelated
             advertisers for their independent marketing. Analytics and ad
             measurement tools described above may still receive technical and
             usage data as part of how those tools work.

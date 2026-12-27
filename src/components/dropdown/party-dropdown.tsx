@@ -62,6 +62,7 @@ interface PartyDropdownProps {
   autoSelectCash?: boolean;
   showAddButton?: boolean;
   allowAdd?: boolean;
+  compact?: boolean;
 }
 
 export const PartyDropdown = forwardRef<HTMLButtonElement, PartyDropdownProps>(
@@ -82,6 +83,7 @@ export const PartyDropdown = forwardRef<HTMLButtonElement, PartyDropdownProps>(
       autoSelectCash = false,
       showAddButton = true,
       allowAdd,
+      compact = false,
     },
     ref
   ) => {
@@ -322,6 +324,29 @@ export const PartyDropdown = forwardRef<HTMLButtonElement, PartyDropdownProps>(
       if (!open) setSearchTerm("");
     };
 
+    const selectedParty =
+      value && value !== "all"
+        ? allOfflineCustomers.find((p) => getPartyId(p) === value)
+        : undefined;
+    const selectedBalance = selectedParty?.balance || 0;
+
+    const renderBalanceBadge = (balance: number, compactBadge = false) => (
+      <div className={cn("flex items-center shrink-0", compactBadge ? "gap-0.5" : "gap-1.5")}>
+        <span className={cn("font-semibold", compactBadge ? "text-[10px] leading-tight" : "text-xs")}>
+          {Math.abs(balance).toLocaleString()}
+        </span>
+        {balance < 0 ? (
+          <div className={cn("bg-red-500 rounded text-white", compactBadge ? "p-px" : "p-0.5")}>
+            <ArrowUpRight className={compactBadge ? "w-2.5 h-2.5" : "w-3 h-3"} />
+          </div>
+        ) : balance > 0 ? (
+          <div className={cn("bg-green-500 rounded text-white", compactBadge ? "p-px" : "p-0.5")}>
+            <ArrowDownLeft className={compactBadge ? "w-2.5 h-2.5" : "w-3 h-3"} />
+          </div>
+        ) : null}
+      </div>
+    );
+
     return (
       <>
         <div className="relative">
@@ -332,8 +357,23 @@ export const PartyDropdown = forwardRef<HTMLButtonElement, PartyDropdownProps>(
             open={isOpen}
             onOpenChange={handleOpenChange}
           >
-            <SelectTrigger className={cn("w-full [&>span]:flex-1 [&>span]:flex [&>span]:items-center [&>span]:justify-between gap-2", className)} ref={ref}>
-              <SelectValue placeholder={loading ? "Loading..." : placeholder} />
+            <SelectTrigger
+              className={cn(
+                "w-full h-auto min-h-10 sm:min-h-8 [&>span]:flex-1 [&>span]:flex [&>span]:items-center [&>span]:justify-between gap-2 whitespace-normal [&>span]:line-clamp-none [&>span]:whitespace-normal [&>span]:overflow-visible [&>span]:min-w-0",
+                className,
+              )}
+              ref={ref}
+            >
+              <SelectValue placeholder={loading ? "Loading..." : placeholder}>
+                {selectedParty ? (
+                  <div className="flex min-w-0 w-full flex-wrap items-center justify-between gap-x-2 gap-y-0.5 py-0.5 text-left">
+                    <span className="min-w-0 flex-1 font-medium leading-tight whitespace-normal break-words">
+                      {selectedParty.name}
+                    </span>
+                    {renderBalanceBadge(selectedBalance)}
+                  </div>
+                ) : undefined}
+              </SelectValue>
             </SelectTrigger>
             <SelectContent
               position="popper"
@@ -425,9 +465,9 @@ export const PartyDropdown = forwardRef<HTMLButtonElement, PartyDropdownProps>(
                         balance > 0 && "bg-green-100/50 focus:bg-green-200/50 focus:text-black data-[state=checked]:bg-green-200/70"
                       )}
                     >
-                      <div className="flex w-full items-center justify-between gap-4 py-0.5">
-                        <div className="flex flex-col items-start gap-0.5 max-w-[200px]">
-                          <span className="font-medium truncate w-full">{party.name}</span>
+                      <div className="flex w-full items-center justify-between gap-3 py-0.5">
+                        <div className="flex min-w-0 flex-1 flex-col items-start gap-0.5">
+                          <span className="font-medium w-full leading-tight whitespace-normal break-words">{party.name}</span>
                           {/* {party.company_name && (
                             <span className="text-[10px] opacity-70 truncate w-full">
                               🏢 {party.company_name}
@@ -439,20 +479,7 @@ export const PartyDropdown = forwardRef<HTMLButtonElement, PartyDropdownProps>(
                             </span>
                           )} */}
                         </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <span className="text-xs font-semibold">
-                            {Math.abs(balance).toLocaleString()}
-                          </span>
-                          {balance < 0 ? (
-                            <div className="p-0.5 bg-red-500 rounded text-white">
-                              <ArrowUpRight className="w-3 h-3" />
-                            </div>
-                          ) : balance > 0 ? (
-                            <div className="p-0.5 bg-green-500 rounded text-white">
-                              <ArrowDownLeft className="w-3 h-3" />
-                            </div>
-                          ) : null}
-                        </div>
+                        {renderBalanceBadge(balance)}
                       </div>
                     </SelectItem>
                   );

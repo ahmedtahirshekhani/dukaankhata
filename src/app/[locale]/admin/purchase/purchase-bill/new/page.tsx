@@ -20,7 +20,17 @@ import {
 } from "@/components/ui/select";
 import { ErrorDialog } from "@/components/dialogs/error-dialog";
 import { PartyDropdown } from "@/components/dropdown/party-dropdown";
-import { PaymentMethodDropdown } from "@/components/dropdown/payment-method-dropdown";
+import {
+  InvoicePaymentLines,
+  createPaymentLine,
+  type InvoicePaymentLine,
+} from "@/components/invoice/invoice-payment-lines";
+import {
+  buildStoredDocumentPayment,
+  getAmountPaidByMethod,
+  paymentLinesFromDocument,
+  paymentLinesToSplits,
+} from "@/lib/payment-methods/payment-splits";
 import { DatePicker } from "@/components/ui/date-picker";
 import { toHTMLDateString, toSafeISOString } from "@/lib/date-utils";
 import { ItemSelectTable } from "@/components/invoice/item-select-table";
@@ -29,7 +39,7 @@ import { calculateLineTotal } from "@/lib/invoice/calculations";
 import { db } from "@/lib/db/offline-db";
 import { SyncEngine } from "@/lib/sync/sync-engine";
 import { updateOfflinePartyBalance } from "@/lib/ledger/offline-ledger";
-import { generateReferenceNumber, cn } from "@/lib/utils";
+import { generateReferenceNumber } from "@/lib/utils";
 import { useOfflinePaymentMethodsWithBalance } from "@/lib/hooks/useOfflineData";
 import { ArrowLeftIcon, Loader2Icon } from "lucide-react";
 
@@ -76,8 +86,9 @@ function AddPurchaseBillPageInner() {
   const [discountType, setDiscountType] = useState<"percentage" | "fixed">("fixed");
   const [tax, setTax] = useState<string>("0");
   const [taxType, setTaxType] = useState<"percentage" | "fixed">("fixed");
-  const [paymentMethod, setPaymentMethod] = useState<string>("");
-  const [paidAmount, setPaidAmount] = useState<number | "">("");
+  const [paymentLines, setPaymentLines] = useState<InvoicePaymentLine[]>([
+    createPaymentLine(),
+  ]);
   const [description, setDescription] = useState<string>("");
 
   const [saveError, setSaveError] = useState<string>("");
@@ -113,19 +124,14 @@ function AddPurchaseBillPageInner() {
     return Array.from(uniqueMap.values());
   }, [offlinePaymentMethods]);
 
-  const selectedMethodBalance = useMemo(() => {
-    if (!paymentMethod) return null;
-    const found = paymentMethods.find((p: any) => p.id === paymentMethod);
-    let bal = found ? (Number(found.currentBalance) || 0) : 0;
-    if (editingId && oldBillData) {
-      const oldMethod = oldBillData.payment_method_id || oldBillData.paymentMethodId || "cash";
-      const currentMethod = paymentMethod || "cash";
-      if (oldMethod === currentMethod) {
-        bal += Number(oldBillData.paid_amount || 0);
-      }
-    }
-    return bal;
-  }, [paymentMethod, paymentMethods, editingId, oldBillData]);
+  const paymentSplits = useMemo(
+    () => paymentLinesToSplits(paymentLines),
+    [paymentLines],
+  );
+  const paidAmount = useMemo(
+    () => paymentSplits.reduce((sum, split) => sum + split.amount, 0),
+    [paymentSplits],
+  );
 
   useEffect(() => {
     const loadBillData = async () => {
@@ -182,13 +188,15 @@ function AddPurchaseBillPageInner() {
             setTax(bill.tax?.toString() || "0");
             setTaxType(bill.tax_type || bill.taxType || "fixed");
 
-            if (bill.paid_amount && bill.paid_amount > 0) {
-              setPaidAmount(bill.paid_amount);
-            } else {
-              setPaidAmount("");
-            }
-
-            setPaymentMethod(bill.payment_method_id || bill.paymentMethodId || "");
+            const loadedLines = paymentLinesFromDocument(bill);
+            setPaymentLines(
+              loadedLines.map((line) =>
+                createPaymentLine({
+                  method: line.method,
+                  amount: line.amount,
+                }),
+              ),
+            );
             setDescription(bill.description || "");
             setOldBillData(bill);
           }
@@ -221,8 +229,7 @@ function AddPurchaseBillPageInner() {
     setDiscountType("fixed");
     setTax("0");
     setTaxType("fixed");
-    setPaidAmount("");
-    setPaymentMethod("");
+    setPaymentLines([createPaymentLine()]);
     setDescription("");
     setSaveError("");
     setOldBillData(null);
@@ -250,7 +257,7 @@ function AddPurchaseBillPageInner() {
         : taxNum;
 
     const totalAmount = Math.max(0, subtotalAfterDiscount + taxValue);
-    const paidNum = paidAmount === "" ? 0 : Math.max(0, Number(paidAmount));
+    const paidNum = Math.max(0, Number(paidAmount) || 0);
     const balanceDue = Math.max(0, totalAmount - paidNum);
 
     return {
@@ -459,14 +466,14 @@ function AddPurchaseBillPageInner() {
       return;
     }
 
-    const currentPaid = paidAmount === "" ? 0 : Number(paidAmount);
+    const currentPaid = Number(paidAmount) || 0;
     if (currentPaid > Math.floor(calculations.totalAmount)) {
       setSaveError(t("overpaymentError") || "Paid amount cannot exceed total amount");
       setShowSaveErrorDialog(true);
       return;
     }
 
-    if (currentPaid > 0 && !paymentMethod) {
+    if (currentPaid > 0 && paymentSplits.some((split) => !split.method)) {
       setSaveError(
         t("paymentMethodRequired") ||
           tInvoice("paymentMethodRequired") ||
@@ -476,15 +483,22 @@ function AddPurchaseBillPageInner() {
       return;
     }
 
-    if (currentPaid > 0 && selectedMethodBalance !== null && currentPaid > selectedMethodBalance) {
-      setSaveError(
-        t("insufficientBalance", {
-          available: selectedMethodBalance.toLocaleString("en-PK", { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
-          required: currentPaid.toLocaleString("en-PK", { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
-        })
-      );
-      setShowSaveErrorDialog(true);
-      return;
+    for (const split of paymentSplits) {
+      const found = paymentMethods.find((p: any) => p.id === split.method);
+      let available = found ? Number(found.currentBalance) || 0 : 0;
+      if (editingId && oldBillData) {
+        available += getAmountPaidByMethod(oldBillData, (method) => method === split.method);
+      }
+      if (split.amount > available) {
+        setSaveError(
+          t("insufficientBalance", {
+            available: available.toLocaleString("en-PK", { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+            required: split.amount.toLocaleString("en-PK", { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+          })
+        );
+        setShowSaveErrorDialog(true);
+        return;
+      }
     }
 
     setIsSaving(true);
@@ -495,7 +509,11 @@ function AddPurchaseBillPageInner() {
       const finalPurchaseNo = purchaseNumber || generateReferenceNumber("PUR");
       const { adjustOfflineStockWithValuation } = await import("@/lib/db/offline-stock-manager");
 
-      const finalPaidAmount = currentPaid;
+      const storedPayment = buildStoredDocumentPayment({
+        splits: paymentSplits,
+        amount: currentPaid,
+      });
+      const finalPaidAmount = storedPayment.amount;
       const finalBalanceDue = Math.max(0, calculations.totalAmount - finalPaidAmount);
       const isPaid = finalBalanceDue === 0;
 
@@ -556,7 +574,8 @@ function AddPurchaseBillPageInner() {
         paid_amount: finalPaidAmount,
         balance_due: finalBalanceDue,
         is_paid: isPaid,
-        payment_method_id: paymentMethod || null,
+        payment_method_id: storedPayment.method || null,
+        splits: storedPayment.splits || [],
         description: description || null,
         user_id: (session?.user as any)?.id || "",
         bill_date: billDateTime,
@@ -914,62 +933,31 @@ function AddPurchaseBillPageInner() {
                   </div>
 
                   <div className="space-y-2 pt-3">
-                    <div className="flex justify-between items-center">
-                      <span className="text-xs text-gray-600 font-medium w-1/3">
+                    <div className="flex justify-between items-start gap-3">
+                      <span className="text-xs text-gray-600 font-medium w-1/3 pt-2">
                         {t("paymentMethod") || "Payment Method"}
                       </span>
                       <div className="w-2/3">
-                        <PaymentMethodDropdown
-                          value={paymentMethod}
-                          onValueChange={setPaymentMethod}
-                          placeholder="Cash in Hand"
-                          defaultToCash={true}
+                        <InvoicePaymentLines
+                          lines={paymentLines}
+                          onChange={setPaymentLines}
+                          total={calculations.totalAmount}
                         />
-                        {selectedMethodBalance !== null && (
-                          <div className="text-xs flex items-center justify-between pt-1 px-1">
-                            <span className="text-muted-foreground">{t("availableBalance") || "Available Balance"}:</span>
-                            <span className={cn(
-                              "font-mono font-bold",
-                              (selectedMethodBalance >= (paidAmount === "" ? 0 : Number(paidAmount)))
-                                ? "text-emerald-600 dark:text-emerald-400"
-                                : "text-rose-600 dark:text-rose-400"
-                            )}>
-                              Rs. {selectedMethodBalance.toLocaleString("en-PK", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                            </span>
-                          </div>
-                        )}
                       </div>
                     </div>
 
-                    <div className="flex justify-between items-center">
-                      <span className="text-xs text-gray-600 font-medium w-1/3">
-                        {t("paidAmount") || "Paid Amount"}
-                      </span>
-                      <NumericInput
-                        value={paidAmount === "" ? "" : paidAmount}
-                        onChange={(e) => {
-                          const val =
-                            e.target.value === "" ? "" : Number(e.target.value);
-                          if (
-                            val !== "" &&
-                            val > Math.floor(calculations.totalAmount)
-                          ) {
-                            setSaveError(
-                              t("overpaymentError") ||
-                                "Paid amount cannot exceed total amount"
-                            );
-                            setShowSaveErrorDialog(true);
-                            setPaidAmount(Math.floor(calculations.totalAmount));
-                          } else {
-                            setPaidAmount(val);
-                          }
-                        }}
-                        placeholder="0"
-                        className="w-2/3 h-8 text-xs font-semibold"
-                      />
-                    </div>
+                    {paidAmount > 0 && (
+                      <div className="flex justify-between items-center py-1.5 border-b border-gray-100">
+                        <span className="text-xs text-gray-600 font-medium">
+                          {t("paidAmount") || "Paid Amount"}
+                        </span>
+                        <span className="text-xs font-semibold text-gray-900">
+                          Rs. {paidAmount}
+                        </span>
+                      </div>
+                    )}
 
-                    {paidAmount !== "" && Number(paidAmount) > 0 && (
+                    {paidAmount > 0 && (
                       <div className="flex justify-between items-center py-1.5 border-b border-gray-100">
                         <span className="text-xs text-gray-600 font-medium">
                           {t("balanceDue") || "Balance Due"}
@@ -978,8 +966,7 @@ function AddPurchaseBillPageInner() {
                           Rs.{" "}
                           {Math.max(
                             0,
-                            Math.floor(calculations.totalAmount) -
-                              Number(paidAmount)
+                            Math.floor(calculations.totalAmount) - paidAmount
                           )}
                         </span>
                       </div>
@@ -1046,7 +1033,7 @@ function AddPurchaseBillPageInner() {
                   </span>
                 </div>
 
-                {paidAmount !== "" && Number(paidAmount) > 0 && (
+                {paidAmount > 0 && (
                   <>
                     <div className="flex justify-between text-xs text-gray-600 mb-2">
                       <span>{t("paidAmount") || "Paid Amount"}</span>

@@ -2,7 +2,7 @@
 
 export const dynamic = "force-dynamic";
 
-import React, { useRef, useState, useEffect } from "react";
+import React, { useRef, useState, useEffect, useMemo } from "react";
 import { useTranslations, useLocale } from "next-intl";
 import { useSession } from "next-auth/react";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -35,10 +35,20 @@ import { ErrorDialog } from "@/components/dialogs/error-dialog";
 import { PartyDropdown } from "@/components/dropdown/party-dropdown";
 import { calculateLineTotal } from "@/lib/invoice/calculations";
 import { XIcon, Loader2Icon, ArrowLeftIcon } from "lucide-react";
-import { PaymentMethodDropdown } from "@/components/dropdown/payment-method-dropdown";
+import {
+  InvoicePaymentLines,
+  createPaymentLine,
+  type InvoicePaymentLine,
+} from "@/components/invoice/invoice-payment-lines";
 import { db } from "@/lib/db/offline-db";
+import {
+  buildStoredOrderPayment,
+  getPaymentSplits,
+  toClientPaymentPayload,
+} from "@/lib/payment-methods/payment-splits";
 import { SyncEngine } from "@/lib/sync/sync-engine";
 import { updateOfflinePartyBalance } from "@/lib/ledger/offline-ledger";
+import { useOfflinePaymentMethods } from "@/lib/hooks/useOfflineData";
 import { generateReferenceNumber, setDateToCurrentTime } from "@/lib/utils";
 
 import { DatePicker } from "@/components/ui/date-picker";
@@ -90,6 +100,7 @@ export default function NewInvoicePage() {
   const locale = useLocale();
 
   const { data: session } = useSession();
+  const paymentMethods = useOfflinePaymentMethods() || [];
   const [selectedProducts, setSelectedProducts] = useState<POSProduct[]>([]);
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(
     null,
@@ -136,14 +147,16 @@ export default function NewInvoicePage() {
     paidAmount: number;
     paidDate: string | null;
     noPaymentAtAll: boolean;
+    paymentSplits?: { method: string; amount: number; methodName?: string }[];
     companyName: string;
     customerNotes: string;
   } | null>(null);
   const [isSendingWhatsApp, setIsSendingWhatsApp] = useState(false);
   const invoiceShareRef = useRef<HTMLDivElement | null>(null);
 
-  const [paymentAmount, setPaymentAmount] = useState<number | "">("");
-  const [paymentMethod, setPaymentMethod] = useState("");
+  const [paymentLines, setPaymentLines] = useState<InvoicePaymentLine[]>([
+    createPaymentLine({ key: "pay_1" }),
+  ]);
   const [orderSaved, setOrderSaved] = useState(false);
 
   const isCashSale = selectedCustomer?.name?.toLowerCase()?.includes("cash") || selectedCustomer?.type === "cash";
@@ -277,8 +290,18 @@ export default function NewInvoicePage() {
             if (order.customer_notes) setCustomerNotes(order.customer_notes);
 
             if (order.payment && !order.payment.no_payment_at_all) {
-              setPaymentMethod(order.payment.method || "");
-              setPaymentAmount(order.payment.paid_amount || 0);
+              const splits = getPaymentSplits(order);
+              if (splits.length > 0) {
+                setPaymentLines(
+                  splits.map((split, index) =>
+                    createPaymentLine({
+                      key: `pay_edit_${index}`,
+                      method: split.method,
+                      amount: split.amount,
+                    }),
+                  ),
+                );
+              }
             }
           }
         } catch (error) {
@@ -316,8 +339,7 @@ export default function NewInvoicePage() {
     setOverallDiscountType("value");
     setShippingCharges(0);
     setCustomerNotes("");
-    setPaymentAmount("");
-    setPaymentMethod("");
+    setPaymentLines([createPaymentLine({ key: "pay_1" })]);
     setSaveError("");
     setCreatedOrderShareData(null);
   };
@@ -607,6 +629,31 @@ export default function NewInvoicePage() {
     chargesTotal,
   );
 
+  const paymentSplits = useMemo(() => {
+    return paymentLines
+      .map((line, index) => {
+        const enteredAmount = line.amount === "" ? 0 : Number(line.amount) || 0;
+        const amount =
+          isCashSale &&
+          paymentLines.length === 1 &&
+          index === 0 &&
+          line.amount === ""
+            ? Math.floor(finalTotal)
+            : enteredAmount;
+
+        return {
+          method: line.method,
+          amount,
+        };
+      })
+      .filter((line) => line.amount > 0);
+  }, [finalTotal, isCashSale, paymentLines]);
+
+  const receivedAmount = useMemo(
+    () => paymentSplits.reduce((sum, split) => sum + split.amount, 0),
+    [paymentSplits],
+  );
+
   const handleSaveOrder = async () => {
     if (!selectedCustomer || selectedProducts.length === 0) {
       setSaveError(t("selectPartyAndItemsError"));
@@ -614,17 +661,15 @@ export default function NewInvoicePage() {
       return;
     }
 
-    if (!isCashSale && paymentAmount !== "" && paymentAmount > 0) {
-      if (paymentAmount > Math.floor(finalTotal)) {
-        setSaveError(t("paymentGreaterError") || "Payment cannot be greater than Total Amount");
-        setShowSaveErrorDialog(true);
-        return;
-      }
-      if (!paymentMethod) {
-        setSaveError(t("paymentMethodRequired") || "Payment Method is required");
-        setShowSaveErrorDialog(true);
-        return;
-      }
+    if (receivedAmount > Math.floor(finalTotal)) {
+      setSaveError(t("paymentGreaterError") || "Payment cannot be greater than Total Amount");
+      setShowSaveErrorDialog(true);
+      return;
+    }
+    if (receivedAmount > 0 && paymentSplits.some((split) => !split.method)) {
+      setSaveError(t("paymentMethodRequired") || "Payment Method is required");
+      setShowSaveErrorDialog(true);
+      return;
     }
 
     setSaveError("");
@@ -693,22 +738,18 @@ export default function NewInvoicePage() {
 
   const executeCreateOrder = async () => {
     const saleDateISO = toSafeISOString(selectedDate);
-    if (isCashSale) {
-      await handleCreateOrder({
-        paidAmount: Math.floor(finalTotal),
-        paymentMethod: paymentMethod || "cash",
-        paidDate: saleDateISO,
-        noPaymentAtAll: false,
-      });
-    } else {
-      const pAmount = paymentAmount === "" ? 0 : paymentAmount;
-      await handleCreateOrder({
-        paidAmount: pAmount > 0 ? pAmount : 0,
-        paymentMethod: pAmount > 0 ? paymentMethod : "",
-        paidDate: saleDateISO,
-        noPaymentAtAll: pAmount === 0,
-      });
-    }
+    const storedPayment = buildStoredOrderPayment({
+      splits: paymentSplits,
+      paidDate: saleDateISO,
+      noPaymentAtAll: receivedAmount <= 0,
+    });
+    await handleCreateOrder({
+      paidAmount: storedPayment?.paid_amount || 0,
+      paymentMethod: storedPayment?.method || "",
+      paidDate: saleDateISO,
+      noPaymentAtAll: !storedPayment || storedPayment.no_payment_at_all,
+      splits: storedPayment?.splits,
+    });
   };
 
   const handleOverstockConfirm = () => {
@@ -821,6 +862,7 @@ export default function NewInvoicePage() {
     paidAmount: number;
     paidDate: string | null;
     noPaymentAtAll: boolean;
+    splits?: { method: string; amount: number }[];
   }) => {
     if (!selectedCustomer || selectedProducts.length === 0 || !invoiceNo) {
       return;
@@ -853,6 +895,7 @@ export default function NewInvoicePage() {
       paidAmount: paymentDetails.paidAmount,
       paidDate: paymentDetails.paidDate,
       noPaymentAtAll: paymentDetails.noPaymentAtAll,
+      paymentSplits: paymentDetails.splits,
       companyName: session?.user?.company || session?.user?.name || "",
       customerNotes,
     };
@@ -885,12 +928,15 @@ export default function NewInvoicePage() {
         overallDiscount: overallDiscountAmount,
         shippingCharges: shippingChargesNum,
         total: finalTotal,
-        payment: {
-          method: paymentDetails.paymentMethod,
-          paidAmount: paymentDetails.paidAmount,
-          paidDate: paymentDetails.paidDate,
-          noPaymentAtAll: paymentDetails.noPaymentAtAll,
-        },
+        payment: toClientPaymentPayload(
+          buildStoredOrderPayment({
+            splits: paymentDetails.splits,
+            method: paymentDetails.paymentMethod,
+            paidAmount: paymentDetails.paidAmount,
+            paidDate: paymentDetails.paidDate,
+            noPaymentAtAll: paymentDetails.noPaymentAtAll,
+          }),
+        ),
         customerNotes,
       };
 
@@ -945,12 +991,15 @@ export default function NewInvoicePage() {
         charges: displayCharges,
         overallDiscount: overallDiscountAmount,
         shippingCharges: shippingChargesNum,
-        payment: paymentDetails.noPaymentAtAll ? null : {
-          method: paymentDetails.paymentMethod,
-          paid_amount: paymentDetails.paidAmount || 0,
-          paid_date: paymentDetails.paidDate || null,
-          no_payment_at_all: paymentDetails.noPaymentAtAll
-        },
+        payment: paymentDetails.noPaymentAtAll
+          ? null
+          : buildStoredOrderPayment({
+              splits: paymentDetails.splits,
+              method: paymentDetails.paymentMethod,
+              paidAmount: paymentDetails.paidAmount,
+              paidDate: paymentDetails.paidDate,
+              noPaymentAtAll: paymentDetails.noPaymentAtAll,
+            }),
         customer_notes: customerNotes || null,
         user_id: (session?.user as any)?.id || "",
         status: "completed",
@@ -1116,36 +1165,36 @@ export default function NewInvoicePage() {
   };
 
   return (
-    <div className="bg-gray-50 min-h-screen">
+    <div className="bg-gray-50 min-h-screen pb-24 md:pb-0">
       {/* Header */}
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3 mb-3 bg-white p-3 rounded-lg shadow-sm">
-        <div className="flex items-center gap-2 w-full md:w-auto">
+        <div className="flex items-center gap-2 w-full md:w-auto min-w-0">
           <Button
             variant="ghost"
             size="icon"
             onClick={() => router.push(`/${locale}/admin/sales/invoice`)}
-            className="shrink-0 h-8 w-8 text-gray-500 hover:text-gray-900"
+            className="shrink-0 h-10 w-10 md:h-8 md:w-8 text-gray-500 hover:text-gray-900"
           >
             <ArrowLeftIcon className="h-5 w-5" />
           </Button>
-          <div>
-            <h1 className="text-2xl font-bold text-gray-900">{editOrderId ? (t("editInvoice") || "Edit Invoice") : (t("title") || "Create Invoice")}</h1>
+          <div className="min-w-0">
+            <h1 className="text-xl sm:text-2xl font-bold text-gray-900 leading-tight">{editOrderId ? (t("editInvoice") || "Edit Sale Invoice") : (t("title") || "Create Sale Invoice")}</h1>
             <p className="text-xs text-gray-500 hidden sm:block">
-              {editOrderId ? (t("editInvoiceDescription") || "Modify the details of this invoice") : (t("pageDescription") || "Customer ko Invoice banakar bhejein")}
+              {editOrderId ? (t("editInvoiceDescription") || "Modify the details of this sale invoice") : (t("pageDescription") || "Customer ko Sale Invoice banakar bhejein")}
             </p>
           </div>
         </div>
-        <div className="grid grid-cols-3 md:flex items-center gap-1.5 sm:gap-2 w-full md:w-auto mt-2 md:mt-0">
+        <div className="hidden md:flex items-center gap-2 w-auto">
           <Button 
             variant="outline" 
-            className="w-full text-[10px] sm:text-xs h-8 px-1 sm:px-3 md:w-auto"
+            className="text-xs h-8 px-3"
             onClick={handleClear}
           >
             <span className="text-gray-600">{tCommon("clear") || "Clear"}</span>
           </Button>
           <Button
             variant="outline"
-            className="w-full text-[10px] sm:text-xs h-8 px-1 sm:px-3 md:w-auto text-primary border-primary hover:bg-primary/5 hover:text-primary"
+            className="text-xs h-8 px-3 text-primary border-primary hover:bg-primary/5 hover:text-primary"
             onClick={() => setShowInvoicePreview(true)}
           >
             {t("preview") || "Preview"}
@@ -1153,7 +1202,7 @@ export default function NewInvoicePage() {
           <Button
             onClick={handleSaveOrder}
             disabled={isCreatingOrder}
-            className="w-full text-[10px] sm:text-xs h-8 px-1 sm:px-3 md:w-auto bg-primary text-white hover:bg-primary/90"
+            className="text-xs h-8 px-3 bg-primary text-white hover:bg-primary/90"
           >
             {isCreatingOrder ? (
               <>
@@ -1161,7 +1210,7 @@ export default function NewInvoicePage() {
                 {t("creatingOrder") || tCommon("saving") || "Saving..."}
               </>
             ) : (
-              editOrderId ? (t("updateInvoice") || "Update") : (t("saveInvoice") || "Save")
+              editOrderId ? (t("updateInvoice") || "Update") : (t("saveInvoice") || "Add Sale")
             )}
           </Button>
         </div>
@@ -1172,13 +1221,13 @@ export default function NewInvoicePage() {
         <div className="xl:col-span-3 space-y-2">
           {/* Section 1: Customer & Invoice Details */}
           <Card className="shadow-sm border-0 ring-1 ring-gray-200">
-            <CardHeader className="pb-2 border-b border-gray-100 flex flex-row items-center gap-3">
+            <CardHeader className="p-4 pb-2 border-b border-gray-100 flex flex-row items-center gap-3">
               <div className="bg-primary/10 text-primary w-6 h-6 rounded-full flex items-center justify-center font-bold text-xs">1</div>
-              <CardTitle className="text-lg m-0">{t("invoiceDetails") || "Customer & Invoice Details"}</CardTitle>
+              <CardTitle className="text-base sm:text-lg m-0">{t("invoiceDetails") || "Customer & Sale Invoice Details"}</CardTitle>
             </CardHeader>
-            <CardContent className="pt-3">
-              <div className="grid grid-cols-1 md:grid-cols-4 gap-3 mb-3">
-                <div className="space-y-3">
+            <CardContent className="p-4 pt-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 mb-1">
+                <div className="space-y-2 sm:col-span-2 xl:col-span-1">
                   <Label htmlFor="customer" className="text-xs font-semibold text-gray-700">
                     {t("customer")} <span className="text-red-500">*</span>
                   </Label>
@@ -1189,7 +1238,7 @@ export default function NewInvoicePage() {
                           handleSelectCustomer(val, customer as Customer | undefined)
                         }
                         placeholder={t("selectCustomer")}
-                        className="w-full h-8 text-xs"
+                        className="w-full min-h-10 sm:min-h-8 text-sm sm:text-xs"
                         filterActiveOnly={true}
                         enableSearch={true}
                         searchPlaceholder={t("searchCustomer") || "Search customer..."}
@@ -1197,7 +1246,7 @@ export default function NewInvoicePage() {
                       />
                   </div>
                 </div>
-                <div className="space-y-3">
+                <div className="space-y-2">
                   <Label htmlFor="invoice-no" className="text-xs font-semibold text-gray-700">
                     {t("invoiceNo")}
                   </Label>
@@ -1211,22 +1260,22 @@ export default function NewInvoicePage() {
                       setTimeout(() => target.select(), 0);
                     }}
                     placeholder="INV-001"
-                    className="h-8 text-xs"
+                    className="h-10 sm:h-8 text-sm sm:text-xs"
                   />
                 </div>
 
-                <div className="space-y-3">
+                <div className="space-y-2">
                   <Label htmlFor="sale-date" className="text-xs font-semibold text-gray-700">
                     {t("invoiceDate")} <span className="text-red-500">*</span>
                   </Label>
                   <DatePicker
                     value={selectedDate}
                     onChange={(val) => setSelectedDate(val)}
-                    className="h-8 text-xs bg-white"
+                    className="h-10 sm:h-8 text-sm sm:text-xs bg-white"
                   />
                 </div>
 
-                <div className="space-y-3">
+                <div className="space-y-2">
                   <Label htmlFor="due-date-section" className="text-xs font-semibold text-gray-700">
                     {t("dueDate")}
                   </Label>
@@ -1234,19 +1283,19 @@ export default function NewInvoicePage() {
                     value={dueDate}
                     onChange={(val) => setDueDate(val)}
                     disabled={!addDueDate}
-                    className="h-8 text-xs bg-white"
+                    className="h-10 sm:h-8 text-sm sm:text-xs bg-white"
                   />
-                  <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-3 min-h-10 sm:min-h-0">
                     <input
                       type="checkbox"
                       id="add-due-date"
                       checked={addDueDate}
                       onChange={(e) => setAddDueDate(e.target.checked)}
-                      className="w-4 h-4 rounded border-gray-300 text-primary focus:ring-primary"
+                      className="w-5 h-5 sm:w-4 sm:h-4 rounded border-gray-300 text-primary focus:ring-primary"
                     />
                     <Label
                       htmlFor="add-due-date"
-                      className="text-xs text-gray-600 font-normal cursor-pointer"
+                      className="text-sm sm:text-xs text-gray-600 font-normal cursor-pointer"
                     >
                       {t("addDueDate")}
                     </Label>
@@ -1258,11 +1307,11 @@ export default function NewInvoicePage() {
 
           {/* Section 2: Items Add Karein */}
           <Card className="shadow-sm border-0 ring-1 ring-gray-200">
-            <CardHeader className="pb-2 border-b border-gray-100 flex flex-row items-center gap-3">
+            <CardHeader className="p-4 pb-2 border-b border-gray-100 flex flex-row items-center gap-3">
               <div className="bg-primary/10 text-primary w-6 h-6 rounded-full flex items-center justify-center font-bold text-xs">2</div>
-              <CardTitle className="text-lg m-0">{t("addItems")}</CardTitle>
+              <CardTitle className="text-base sm:text-lg m-0">{t("addItems")}</CardTitle>
             </CardHeader>
-            <CardContent className="pt-3 p-0 md:p-3 md:pt-3">
+            <CardContent className="p-3 sm:p-4 pt-3">
               <ItemSelectTable
                 selectedProducts={selectedProducts}
                 handleQuantityChange={handleQuantityChange}
@@ -1283,14 +1332,14 @@ export default function NewInvoicePage() {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           {/* Section 3: Notes (Optional) */}
           <Card className="shadow-sm border-0 ring-1 ring-gray-200">
-            <CardHeader className="pb-2 border-b border-gray-100 flex flex-row items-center gap-3">
+            <CardHeader className="p-4 pb-2 border-b border-gray-100 flex flex-row items-center gap-3">
               <div className="bg-primary/10 text-primary w-6 h-6 rounded-full flex items-center justify-center font-bold text-xs">3</div>
-              <CardTitle className="text-lg m-0">{t("notesOptional") || "Notes (Optional)"}</CardTitle>
+              <CardTitle className="text-base sm:text-lg m-0">{t("notesOptional") || "Notes (Optional)"}</CardTitle>
             </CardHeader>
-            <CardContent className="pt-3">
+            <CardContent className="p-4 pt-3">
               <textarea
                 placeholder={t("notesPlaceholder") || "Koi note likhein..."}
-                className="w-full min-h-[60px] rounded-lg border border-gray-200 bg-gray-50 px-3 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary resize-y"
+                className="w-full min-h-[88px] sm:min-h-[60px] rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-sm sm:text-xs focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary resize-y"
                 value={customerNotes}
                 onChange={(e) => setCustomerNotes(e.target.value)}
               />
@@ -1300,23 +1349,23 @@ export default function NewInvoicePage() {
 
           {/* Section 4: Total Aur Payment */}
           <Card className="shadow-sm border-0 ring-1 ring-gray-200">
-            <CardHeader className="pb-2 border-b border-gray-100 flex flex-row items-center gap-3">
+            <CardHeader className="p-4 pb-2 border-b border-gray-100 flex flex-row items-center gap-3">
               <div className="bg-primary/10 text-primary w-6 h-6 rounded-full flex items-center justify-center font-bold text-xs">4</div>
-              <CardTitle className="text-lg m-0">{t("totalAurPayment") || "Total Aur Payment"}</CardTitle>
+              <CardTitle className="text-base sm:text-lg m-0">{t("totalAurPayment") || "Total Aur Payment"}</CardTitle>
             </CardHeader>
-            <CardContent className="pt-3">
+            <CardContent className="p-4 pt-3">
               <div className="space-y-2">
                 <div className="flex justify-between items-center py-1.5 border-b border-gray-100">
-                  <span className="text-xs text-gray-600 font-medium">{t("subTotal")}</span>
-                  <span className="text-xs font-semibold text-gray-900">Rs. {Math.round(total)}</span>
+                  <span className="text-sm sm:text-xs text-gray-600 font-medium">{t("subTotal")}</span>
+                  <span className="text-sm sm:text-xs font-semibold text-gray-900">Rs. {Math.round(total)}</span>
                 </div>
 
-                <div className="flex justify-between items-center py-1.5 border-b border-gray-100">
-                  <span className="text-xs text-gray-600 font-medium w-1/3">{t("discount")}</span>
-                  <div className="flex gap-3 w-2/3">
+                <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-2 py-1.5 border-b border-gray-100">
+                  <span className="text-sm sm:text-xs text-gray-600 font-medium">{t("discount")}</span>
+                  <div className="flex gap-2 w-full sm:w-2/3">
                     <NumericInput
                       placeholder="0"
-                      className="flex-1 h-8 text-xs"
+                      className="flex-1 h-10 sm:h-8 text-sm sm:text-xs"
                       value={overallDiscount || ""}
                       onChange={(e) => handleOverallDiscountInputChange(e.target.value)}
                     />
@@ -1324,7 +1373,7 @@ export default function NewInvoicePage() {
                       value={overallDiscountType}
                       onValueChange={(val) => handleOverallDiscountTypeChange(val as "value" | "percentage")}
                     >
-                      <SelectTrigger className="w-24 h-8 text-xs bg-white">
+                      <SelectTrigger className="w-24 h-10 sm:h-8 text-sm sm:text-xs bg-white">
                         <SelectValue placeholder={t("pkr")} />
                       </SelectTrigger>
                       <SelectContent>
@@ -1335,11 +1384,11 @@ export default function NewInvoicePage() {
                   </div>
                 </div>
 
-                <div className="flex justify-between items-center py-1.5 border-b border-gray-100">
-                  <span className="text-xs text-gray-600 font-medium w-1/3">{t("shippingCharges") || "Shipping / Charges"}</span>
+                <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-2 py-1.5 border-b border-gray-100">
+                  <span className="text-sm sm:text-xs text-gray-600 font-medium">{t("shippingCharges") || "Shipping / Charges"}</span>
                   <NumericInput
                     placeholder="0"
-                    className="w-2/3 h-8 text-xs"
+                    className="w-full sm:w-2/3 h-10 sm:h-8 text-sm sm:text-xs"
                     value={shippingCharges || ""}
                     onChange={(e) => {
                       const value = parseFloat(e.target.value);
@@ -1354,44 +1403,32 @@ export default function NewInvoicePage() {
                 </div>
 
                 <div className="space-y-2 pt-3">
-                  <div className="flex justify-between items-center">
-                    <span className="text-xs text-gray-600 font-medium w-1/3">{t("paymentMethod")}</span>
-                    <div className="w-2/3">
-                      <PaymentMethodDropdown
-                        value={paymentMethod}
-                        onValueChange={setPaymentMethod}
-                        placeholder="Cash in Hand"
-                        defaultToCash={true}
+                  <div className="flex flex-col gap-2">
+                    <span className="text-sm sm:text-xs text-gray-600 font-medium">{t("paymentMethod")}</span>
+                    <div className="w-full">
+                      <InvoicePaymentLines
+                        lines={paymentLines}
+                        onChange={setPaymentLines}
+                        total={finalTotal}
+                        isCashSale={isCashSale}
                       />
                     </div>
                   </div>
 
-                  {!isCashSale && (
-                    <div className="flex justify-between items-center">
-                      <span className="text-xs text-gray-600 font-medium w-1/3">{t("receivedAmount") || "Received Amount"}</span>
-                      <NumericInput
-                        value={paymentAmount === "" ? "" : paymentAmount}
-                        onChange={(e) => {
-                          const val = e.target.value === "" ? "" : Number(e.target.value);
-                          if (val !== "" && val > Math.floor(finalTotal)) {
-                            setSaveError(t("paymentGreaterError") || "Payment cannot be greater than Total Amount");
-                            setShowSaveErrorDialog(true);
-                            setPaymentAmount(Math.floor(finalTotal));
-                          } else {
-                            setPaymentAmount(val);
-                          }
-                        }}
-                        placeholder="0"
-                        className="w-2/3 h-8 text-xs font-semibold"
-                      />
+                  {paymentLines.some((line) => line.method) && (
+                    <div className="flex justify-between items-center py-1.5 border-b border-gray-100">
+                      <span className="text-xs text-gray-600 font-medium">{t("receivedAmount") || "Received Amount"}</span>
+                      <span className="text-xs font-semibold text-gray-900">
+                        Rs. {receivedAmount}
+                      </span>
                     </div>
                   )}
 
-                  {!isCashSale && paymentAmount !== "" && paymentAmount > 0 && (
+                  {paymentLines.some((line) => line.method) && (
                     <div className="flex justify-between items-center py-1.5 border-b border-gray-100">
                       <span className="text-xs text-gray-600 font-medium">{t("balance") || "Balance"}</span>
                       <span className="text-xs font-semibold text-gray-900">
-                        Rs. {Math.floor(finalTotal) - Number(paymentAmount)}
+                        Rs. {Math.max(0, Math.floor(finalTotal) - receivedAmount)}
                       </span>
                     </div>
                   )}
@@ -1405,10 +1442,10 @@ export default function NewInvoicePage() {
         {/* Sidebar (Right Column) */}
         <div className="xl:col-span-1 space-y-2">
           <Card className="shadow-sm border-0 ring-1 ring-gray-200 sticky top-3">
-            <CardHeader className="pb-2">
-              <CardTitle className="text-lg">{t("invoiceSummary") || "Invoice Summary"}</CardTitle>
+            <CardHeader className="p-4 pb-2">
+              <CardTitle className="text-base sm:text-lg">{t("invoiceSummary") || "Sale Invoice Summary"}</CardTitle>
             </CardHeader>
-            <CardContent>
+            <CardContent className="p-4 pt-0">
               <div className="space-y-2">
                 <div className="flex justify-between text-xs text-gray-600">
                   <span>{t("items")}</span>
@@ -1446,15 +1483,15 @@ export default function NewInvoicePage() {
                   <span className="font-bold text-lg text-primary">Rs. {Math.floor(finalTotal)}</span>
                 </div>
 
-                {!isCashSale && paymentAmount !== "" && paymentAmount > 0 && (
+                {paymentLines.some((line) => line.method) && (
                   <>
                     <div className="flex justify-between text-xs text-gray-600 mb-2">
                       <span>{t("receivedAmount") || "Received Amount"}</span>
-                      <span className="font-medium text-gray-900">Rs. {Number(paymentAmount)}</span>
+                      <span className="font-medium text-gray-900">Rs. {receivedAmount}</span>
                     </div>
                     <div className="flex justify-between text-xs text-primary font-bold ">
                       <span>{t("balance") || "Balance"}</span>
-                      <span>Rs. {Math.floor(finalTotal) - Number(paymentAmount)}</span>
+                      <span>Rs. {Math.max(0, Math.floor(finalTotal) - receivedAmount)}</span>
                     </div>
                   </>
                 )}
@@ -1466,11 +1503,44 @@ export default function NewInvoicePage() {
                   {t("asaanTip") || "Asaan Tip"}
                 </div>
                 <p className="text-xs text-gray-600 leading-relaxed">
-                  {t("asaanTipText") || "Pehle Customer select karein, phir items add karein aur Save Invoice par click karein."}
+                  {t("asaanTipText") || "Pehle Customer select karein, phir items add karein aur Add Sale par click karein."}
                 </p>
               </div>
             </CardContent>
           </Card>
+        </div>
+      </div>
+
+      <div className="md:hidden fixed bottom-0 left-0 right-0 z-30 border-t bg-white/95 backdrop-blur-sm p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+        <div className="grid grid-cols-3 gap-2">
+          <Button
+            variant="outline"
+            className="h-11 text-sm px-2"
+            onClick={handleClear}
+          >
+            <span className="text-gray-600">{tCommon("clear") || "Clear"}</span>
+          </Button>
+          <Button
+            variant="outline"
+            className="h-11 text-sm px-2 text-primary border-primary hover:bg-primary/5 hover:text-primary"
+            onClick={() => setShowInvoicePreview(true)}
+          >
+            {t("preview") || "Preview"}
+          </Button>
+          <Button
+            onClick={handleSaveOrder}
+            disabled={isCreatingOrder}
+            className="h-11 text-sm px-2 bg-primary text-white hover:bg-primary/90 whitespace-nowrap"
+          >
+            {isCreatingOrder ? (
+              <>
+                <Loader2Icon className="h-4 w-4 mr-1 animate-spin" />
+                {tCommon("saving") || "Saving..."}
+              </>
+            ) : (
+              editOrderId ? (tCommon("update") || "Update") : (t("saveInvoice") || "Add Sale")
+            )}
+          </Button>
         </div>
       </div>
 
@@ -1528,6 +1598,20 @@ export default function NewInvoicePage() {
             noPaymentAtAll={createdOrderShareData.noPaymentAtAll}
             paidAmount={createdOrderShareData.paidAmount}
             paidDate={createdOrderShareData.paidDate}
+            paymentSplits={createdOrderShareData.paymentSplits?.map((split) => {
+              const methodDoc = paymentMethods.find(
+                (method: any) =>
+                  String(method.id || method._id) === String(split.method),
+              );
+              return {
+                ...split,
+                methodName:
+                  methodDoc?.name ||
+                  methodDoc?.bank_name ||
+                  methodDoc?.bankName ||
+                  split.method,
+              };
+            })}
             companyName={createdOrderShareData.companyName}
             customerNotes={createdOrderShareData.customerNotes}
           />
@@ -1547,6 +1631,7 @@ export default function NewInvoicePage() {
             setDueDate(getTodayDateString());
             setCharges([]);
             setShowAddCharge(false);
+            setPaymentLines([createPaymentLine({ key: "pay_1" })]);
             setCreatedOrderShareData(null);
             router.push(`/${locale}/admin/sales/invoice`);
           }
@@ -1584,21 +1669,13 @@ export default function NewInvoicePage() {
         onWhatsApp={handleSendInvoicePdfOnWhatsApp}
         disableWhatsApp={!getWhatsAppLink()}
         isSendingWhatsApp={isSendingWhatsApp}
-        initialPayment={
-          isCashSale 
-          ? {
-              method: paymentMethod || "cash",
-              paid_amount: Math.floor(finalTotal),
-              paid_date: toSafeISOString(selectedDate),
-              no_payment_at_all: false,
-            }
-          : {
-              method: paymentMethod,
-              paid_amount: paymentAmount === "" ? 0 : Number(paymentAmount),
-              paid_date: toSafeISOString(selectedDate),
-              no_payment_at_all: paymentAmount === "" || Number(paymentAmount) === 0,
-            }
-        }
+        initialPayment={{
+          method: paymentSplits[0]?.method || "cash",
+          paid_amount: receivedAmount,
+          paid_date: toSafeISOString(selectedDate),
+          no_payment_at_all: receivedAmount <= 0,
+          splits: paymentSplits.length > 1 ? paymentSplits : undefined,
+        }}
       />
     </div>
   );

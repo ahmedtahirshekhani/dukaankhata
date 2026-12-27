@@ -5,6 +5,7 @@ import { getCollection, COLLECTIONS, toObjectId, isValidObjectId } from "@/lib/d
 import { getCurrentUser } from "@/lib/auth/utils";
 import { requirePermission } from "@/lib/auth/rbac";
 import { parsePKTDateBoundary } from "@/lib/date-utils";
+import { formatPaymentMethodNames } from "@/lib/payment-methods/payment-splits";
 
 function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -201,7 +202,7 @@ export async function GET(request: NextRequest) {
             paid_amount: paid,
             balance_due: balance,
             status,
-            payment_method_name: pmId ? paymentMethodMap.get(pmId) || "Cash" : "Cash",
+            payment_method_name: formatPaymentMethodNames(o, paymentMethodMap, "Cash"),
             items_count: Array.isArray(o.items) ? o.items.length : 0,
             total_quantity: Array.isArray(o.items)
               ? o.items.reduce((s: number, i: any) => s + (Number(i.quantity) || 0), 0)
@@ -303,7 +304,7 @@ export async function GET(request: NextRequest) {
             paid_amount: paid,
             balance_due: balance,
             status,
-            payment_method_name: pmId ? paymentMethodMap.get(pmId) || "Cash" : "Cash",
+            payment_method_name: formatPaymentMethodNames(b, paymentMethodMap, "Cash"),
             items_count: Array.isArray(b.items) ? b.items.length : 0,
             total_quantity: Array.isArray(b.items)
               ? b.items.reduce((s: number, i: any) => s + (Number(i.quantity) || 0), 0)

@@ -12,6 +12,10 @@ import { getCurrentUser } from "@/lib/auth/utils";
 import { requirePermission } from "@/lib/auth/rbac";
 import { appendCustomerLedgerEntry, reconcilePartyBalanceServer } from "@/lib/ledger/customer-ledger";
 import { parseSafeDate } from "@/lib/date-utils";
+import {
+  buildStoredOrderPayment,
+  getPaymentSplits,
+} from "@/lib/payment-methods/payment-splits";
 
 function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -200,6 +204,28 @@ export async function POST(request: Request) {
     const resolvedPaymentMethodId = await resolvePaymentMethodId(
       payment?.method ?? paymentMethodId,
     );
+    const incomingSplits = getPaymentSplits({
+      payment: {
+        ...(payment || {}),
+        paid_amount: payment?.paidAmount ?? paidAmount,
+        no_payment_at_all: payment?.noPaymentAtAll ?? noPaymentAtAll,
+        method: payment?.method ?? paymentMethodId,
+      },
+    });
+    const resolvedSplits: { method: string; amount: number }[] = [];
+    for (const split of incomingSplits) {
+      const method = await resolvePaymentMethodId(split.method);
+      if (method && split.amount > 0) {
+        resolvedSplits.push({ method, amount: split.amount });
+      }
+    }
+    const storedPayment = buildStoredOrderPayment({
+      splits: resolvedSplits,
+      method: resolvedPaymentMethodId,
+      paidAmount: payment?.paidAmount ?? paidAmount ?? 0,
+      paidDate: payment?.paidDate ?? paymentDate ?? null,
+      noPaymentAtAll: payment?.noPaymentAtAll ?? noPaymentAtAll ?? false,
+    });
 
     // Build order items array - fetch product names from DB when needed
     const orderItems = await Promise.all(
@@ -274,12 +300,12 @@ export async function POST(request: Request) {
       shippingCharges: typeof shippingCharges === "number" ? shippingCharges : 0,
       customer_notes: customerNotes || null,
       items: orderItems,
-      payment: payment
+      payment: storedPayment
         ? {
-            method: resolvedPaymentMethodId,
-            paid_amount: payment.paidAmount || 0,
-            paid_date: payment.paidDate ? parseSafeDate(payment.paidDate) : null,
-            no_payment_at_all: payment.noPaymentAtAll || false,
+            ...storedPayment,
+            paid_date: storedPayment.paid_date
+              ? parseSafeDate(storedPayment.paid_date)
+              : null,
           }
         : null,
       user_id: toObjectId(user.id),
@@ -307,56 +333,63 @@ export async function POST(request: Request) {
     }
 
     // Insert the transaction record (optional)
-    const paymentInfo = payment || {
+    const paymentInfo = storedPayment || {
       method: null,
-      paidAmount: paidAmount,
-      paidDate: paymentDate,
-      noPaymentAtAll: noPaymentAtAll,
+      paid_amount: paidAmount,
+      paid_date: paymentDate,
+      no_payment_at_all: noPaymentAtAll,
     };
 
     if (
-      !paymentInfo.noPaymentAtAll &&
-      (typeof paymentInfo.paidAmount === "number"
-        ? paymentInfo.paidAmount > 0
+      !paymentInfo.no_payment_at_all &&
+      (typeof paymentInfo.paid_amount === "number"
+        ? paymentInfo.paid_amount > 0
         : true)
     ) {
-      const amountToRecord =
-        typeof paymentInfo.paidAmount === "number"
-          ? paymentInfo.paidAmount
-          : total;
-      const transactionDoc: any = {
-        order_id: orderId,
-        amount: amountToRecord,
-        user_id: toObjectId(user.id),
-        status: "completed",
-        category: "selling",
-        type: "income",
-        description: `Payment for order #${orderId.toString()}`,
-        payment_date: paymentInfo.paidDate
-          ? parseSafeDate(paymentInfo.paidDate)
-          : paymentDate
-            ? parseSafeDate(paymentDate)
-            : now,
-        created_at: now,
-      };
-      if (
-        resolvedPaymentMethodId === "cash" ||
-        resolvedPaymentMethodId === "cheque"
-      ) {
-        transactionDoc.payment_method_id = resolvedPaymentMethodId;
-      } else {
-        transactionDoc.payment_method_id =
-          resolvedPaymentMethodId && isValidObjectId(resolvedPaymentMethodId)
-            ? toObjectId(resolvedPaymentMethodId)
-            : null;
-      }
-      const transactionResult =
-        await transactionsCollection.insertOne(transactionDoc);
+      const splitsToRecord =
+        resolvedSplits.length > 0
+          ? resolvedSplits
+          : [
+              {
+                method: resolvedPaymentMethodId,
+                amount:
+                  typeof paymentInfo.paid_amount === "number"
+                    ? paymentInfo.paid_amount
+                    : total,
+              },
+            ];
 
-      if (!transactionResult.acknowledged) {
-        // If there's an error inserting the transaction, delete the order
-        await ordersCollection.deleteOne({ _id: orderId });
-        throw new Error("Failed to create transaction");
+      for (const split of splitsToRecord) {
+        const transactionDoc: any = {
+          order_id: orderId,
+          amount: split.amount,
+          user_id: toObjectId(user.id),
+          status: "completed",
+          category: "selling",
+          type: "income",
+          description: `Payment for order #${orderId.toString()}`,
+          payment_date: paymentInfo.paid_date
+            ? parseSafeDate(paymentInfo.paid_date)
+            : paymentDate
+              ? parseSafeDate(paymentDate)
+              : now,
+          created_at: now,
+        };
+        if (split.method === "cash" || split.method === "cheque") {
+          transactionDoc.payment_method_id = split.method;
+        } else {
+          transactionDoc.payment_method_id =
+            split.method && isValidObjectId(split.method)
+              ? toObjectId(split.method)
+              : null;
+        }
+        const transactionResult =
+          await transactionsCollection.insertOne(transactionDoc);
+
+        if (!transactionResult.acknowledged) {
+          await ordersCollection.deleteOne({ _id: orderId });
+          throw new Error("Failed to create transaction");
+        }
       }
     }
 
@@ -424,6 +457,7 @@ export async function POST(request: Request) {
             item.cost_price = consumption.effective_unit_cost;
             item.total_cogs = consumption.total_cogs;
             item.unfulfilled_quantity = consumption.remaining_unfulfilled_qty;
+            item.unfulfilled_cost_price = consumption.remaining_unfulfilled_qty > 0 ? consumption.unfulfilled_cost_price : 0;
             item.is_oversold = consumption.remaining_unfulfilled_qty > 0;
           } else {
             const curStock = parseFloat((productDoc as any).quantity?.toString() || (productDoc as any).in_stock?.toString() || "0");
@@ -478,15 +512,8 @@ export async function POST(request: Request) {
     });
 
     // If payment was made at order time, deduct from balance
-    const paymentInfo2 = payment || {
-      paidAmount: paidAmount,
-      noPaymentAtAll: noPaymentAtAll,
-    };
-    if (
-      !paymentInfo2.noPaymentAtAll &&
-      typeof paymentInfo2.paidAmount === "number" &&
-      paymentInfo2.paidAmount > 0
-    ) {
+    const paidAtOrder = storedPayment?.paid_amount || 0;
+    if (storedPayment && !storedPayment.no_payment_at_all && paidAtOrder > 0) {
       await appendCustomerLedgerEntry({
         userId: user.id,
         customerId,
@@ -494,13 +521,13 @@ export async function POST(request: Request) {
         eventType: "order_payment_credit",
         eventSource: "order",
         eventSourceId: orderId.toString(),
-        amountDelta: -paymentInfo2.paidAmount,
+        amountDelta: -paidAtOrder,
         effectiveAt: parseSafeDate(
-          paymentInfo2.paidDate || saleDate || paymentDate || now
+          storedPayment.paid_date || saleDate || paymentDate || now
         ),
         metadata: {
           invoice_no: invoiceNo || null,
-          paid_amount: paymentInfo2.paidAmount,
+          paid_amount: paidAtOrder,
         },
       });
     }

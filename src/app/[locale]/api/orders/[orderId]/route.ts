@@ -5,6 +5,10 @@ import { getCurrentUser } from '@/lib/auth/utils';
 import { requirePermission } from '@/lib/auth/rbac';
 import { appendCustomerLedgerEntry, reconcilePartyBalanceServer } from '@/lib/ledger/customer-ledger';
 import { parseSafeDate } from '@/lib/date-utils';
+import {
+  buildStoredOrderPayment,
+  getPaymentSplits,
+} from '@/lib/payment-methods/payment-splits';
 
 // Helper to check if product is goods (not service)
 function isGoodsProduct(productDoc: any): boolean {
@@ -94,6 +98,7 @@ async function applyStockItem(
         item.cost_price = consumption.effective_unit_cost;
         item.total_cogs = consumption.total_cogs;
         item.unfulfilled_quantity = consumption.remaining_unfulfilled_qty;
+        item.unfulfilled_cost_price = consumption.remaining_unfulfilled_qty > 0 ? consumption.unfulfilled_cost_price : 0;
         item.is_oversold = consumption.remaining_unfulfilled_qty > 0;
       } else {
         const curStock = parseFloat((productDoc as any).quantity?.toString() || (productDoc as any).in_stock?.toString() || "0");
@@ -218,12 +223,28 @@ export async function PUT(
   };
 
   if (payment) {
-    updateData.payment = {
+    const incomingSplits = getPaymentSplits({
+      payment: {
+        ...payment,
+        paid_amount: payment.paidAmount,
+        no_payment_at_all: payment.noPaymentAtAll,
+      },
+    });
+    const storedPayment = buildStoredOrderPayment({
+      splits: incomingSplits,
       method: payment.method,
-      paid_amount: payment.paidAmount || 0,
-      paid_date: payment.paidDate ? parseSafeDate(payment.paidDate) : null,
-      no_payment_at_all: payment.noPaymentAtAll || false,
-    };
+      paidAmount: payment.paidAmount || 0,
+      paidDate: payment.paidDate || null,
+      noPaymentAtAll: payment.noPaymentAtAll || false,
+    });
+    updateData.payment = storedPayment
+      ? {
+          ...storedPayment,
+          paid_date: storedPayment.paid_date
+            ? parseSafeDate(storedPayment.paid_date)
+            : null,
+        }
+      : existingOrder.payment;
   } else {
     updateData.payment = existingOrder.payment; // preserve old payment if not provided
   }
@@ -245,19 +266,29 @@ export async function PUT(
 
   // 5. Update transaction record (delete old, create new if payment exists)
   await transactionsCollection.deleteMany({ order_id: toObjectId(orderId) });
-  if (payment && !payment.noPaymentAtAll && payment.paidAmount > 0) {
-    await transactionsCollection.insertOne({
-      order_id: toObjectId(orderId),
-      amount: payment.paidAmount,
-      user_id: toObjectId(user.id),
-      status: 'completed',
-      category: 'selling',
-      type: 'income',
-      description: `Payment for order #${orderId}`,
-      payment_date: payment.paidDate ? parseSafeDate(payment.paidDate) : now,
-      payment_method_id: payment.method === 'cash' ? 'cash' : payment.method === 'cheque' ? 'cheque' : null,
-      created_at: now,
-    });
+  const updatedSplits = getPaymentSplits(updatedOrder);
+  if (updatedSplits.length > 0) {
+    await transactionsCollection.insertMany(
+      updatedSplits.map((split) => ({
+        order_id: toObjectId(orderId),
+        amount: split.amount,
+        user_id: toObjectId(user.id),
+        status: 'completed',
+        category: 'selling',
+        type: 'income',
+        description: `Payment for order #${orderId}`,
+        payment_date: updatedOrder.payment?.paid_date
+          ? parseSafeDate(updatedOrder.payment.paid_date)
+          : now,
+        payment_method_id:
+          split.method === 'cash' || split.method === 'cheque'
+            ? split.method
+            : isValidObjectId(split.method)
+              ? toObjectId(split.method)
+              : split.method,
+        created_at: now,
+      })),
+    );
   }
 
   // 6. LEDGER ADJUSTMENT
@@ -266,7 +297,7 @@ export async function PUT(
   const oldTotal = Number(existingOrder.total_amount ?? 0);
   const oldPaid = Number(existingOrder.payment?.paid_amount ?? 0);
   const newTotal = Number(total);
-  const newPaid = payment?.paidAmount || 0;
+  const newPaid = Number(updatedOrder.payment?.paid_amount ?? payment?.paidAmount ?? 0);
   const oldNet = oldTotal - oldPaid;
   const newNet = newTotal - newPaid;
 

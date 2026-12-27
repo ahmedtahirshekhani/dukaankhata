@@ -15,6 +15,12 @@ import { generateReferenceNumber } from "@/lib/utils";
 import { parseSafeDate } from "@/lib/date-utils";
 import { requirePermission } from "@/lib/auth/rbac";
 import { ObjectId } from "mongodb";
+import {
+  assertOutgoingSplitBalances,
+  insertSplitCashTransactions,
+  resolveStoredDocumentPayment,
+  toStoredMethodId,
+} from "@/lib/payment-methods/resolve-document-payment";
 
 function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -173,6 +179,7 @@ export async function GET(request: Request) {
       is_paid: bill.is_paid || false,
       payment_method_id: bill.payment_method_id || null,
       payment_method_name: bill.payment_method_name || null,
+      splits: Array.isArray(bill.splits) ? bill.splits : undefined,
       description: bill.description || null,
       bill_date: bill.bill_date || bill.date || bill.purchase_date || bill.created_at,
       purchase_date: bill.purchase_date || bill.bill_date || bill.created_at,
@@ -311,8 +318,21 @@ async function handleCreatePurchaseBill(user: { id: string }, body: any) {
       })
     );
 
+    const resolvedPayment = await resolveStoredDocumentPayment({
+      userId: user.id,
+      body,
+      requireAmount: false,
+    });
+    if (!resolvedPayment.ok && (Number(paidAmount) || 0) > 0) {
+      return NextResponse.json({ error: resolvedPayment.error }, { status: 400 });
+    }
+    const storedPayment = resolvedPayment.ok
+      ? resolvedPayment.payment
+      : { method: paymentMethodId || "", amount: Number(paidAmount) || 0, splits: undefined };
+    const resolvedSplits = resolvedPayment.ok ? resolvedPayment.splits : [];
+
     // Validate payment amount & method balance for new purchase bill
-    const finalPaidAmount = Number(paidAmount) || 0;
+    const finalPaidAmount = storedPayment.amount || Number(paidAmount) || 0;
     if (finalPaidAmount > totalAmount) {
       return NextResponse.json(
         { error: "Paid amount cannot exceed total amount" },
@@ -321,20 +341,19 @@ async function handleCreatePurchaseBill(user: { id: string }, body: any) {
     }
 
     if (finalPaidAmount > 0) {
-      const pmId = (paymentMethodId || "cash").toString();
-      const { getServerPaymentMethodBalance } = await import("@/lib/payment-methods/balance-check");
-      const serverBalance = await getServerPaymentMethodBalance({
+      const balanceCheck = await assertOutgoingSplitBalances({
         userId: user.id,
-        paymentMethodId: pmId,
+        splits: resolvedSplits.length > 0
+          ? resolvedSplits
+          : [{ method: (storedPayment.method || paymentMethodId || "cash").toString(), amount: finalPaidAmount }],
       });
-
-      if (finalPaidAmount > serverBalance) {
+      if (!balanceCheck.ok) {
         return NextResponse.json(
           {
             error: "insufficient_balance",
-            message: `Insufficient balance in selected payment method. Available: Rs. ${serverBalance.toFixed(2)}, Required: Rs. ${finalPaidAmount.toFixed(2)}`,
-            availableBalance: serverBalance,
-            requiredAmount: finalPaidAmount,
+            message: balanceCheck.message,
+            availableBalance: balanceCheck.availableBalance,
+            requiredAmount: balanceCheck.requiredAmount,
           },
           { status: 400 }
         );
@@ -387,8 +406,9 @@ async function handleCreatePurchaseBill(user: { id: string }, body: any) {
       paid_amount: finalPaidAmount,
       balance_due: finalBalanceDue,
       is_paid: finalIsPaid,
-      payment_method_id: paymentMethodId || null,
+      payment_method_id: storedPayment.method ? toStoredMethodId(storedPayment.method) : (paymentMethodId || null),
       payment_method_name: paymentMethodName || null,
+      splits: storedPayment.splits || [],
       description: description || null,
       bill_date: finalBillDate,
       purchase_date: finalBillDate,
@@ -451,19 +471,16 @@ async function handleCreatePurchaseBill(user: { id: string }, body: any) {
           },
         });
 
-        // Add transaction
-        const transactionsCollection = await getCollection(COLLECTIONS.TRANSACTIONS);
-        await transactionsCollection.insertOne({
-          user_id: userObjId,
-          amount: finalPaidAmount,
-          status: "completed",
+        await insertSplitCashTransactions({
+          userId: user.id,
+          orderId: billResult.insertedId,
+          splits: resolvedSplits,
+          amountFallback: finalPaidAmount,
+          methodFallback: (storedPayment.method || paymentMethodId || "cash").toString(),
           category: "purchasing",
           type: "expense",
           description: `Payment for purchase bill #${billResult.insertedId.toString()}`,
-          payment_date: finalBillDate,
-          payment_method_id: paymentMethodId && isValidObjectId(paymentMethodId) ? toObjectId(paymentMethodId) : (paymentMethodId || "cash"),
-          order_id: billResult.insertedId,
-          created_at: now,
+          paymentDate: finalBillDate,
         });
       } catch (err) {
         console.error("Error recording payment:", err);
@@ -554,7 +571,20 @@ export async function PUT(request: Request) {
       return handleCreatePurchaseBill(user, body);
     }
 
-    const finalPaidAmount = Number(paidAmount) || 0;
+    const resolvedPayment = await resolveStoredDocumentPayment({
+      userId: user.id,
+      body,
+      requireAmount: false,
+    });
+    if (!resolvedPayment.ok && (Number(paidAmount) || 0) > 0) {
+      return NextResponse.json({ error: resolvedPayment.error }, { status: 400 });
+    }
+    const storedPayment = resolvedPayment.ok
+      ? resolvedPayment.payment
+      : { method: paymentMethodId || oldBill.payment_method_id || "", amount: Number(paidAmount) || 0, splits: undefined };
+    const resolvedSplits = resolvedPayment.ok ? resolvedPayment.splits : [];
+
+    const finalPaidAmount = storedPayment.amount || Number(paidAmount) || 0;
     if (finalPaidAmount > totalAmount) {
       return NextResponse.json(
         { error: "Paid amount cannot exceed total amount" },
@@ -563,24 +593,20 @@ export async function PUT(request: Request) {
     }
 
     if (finalPaidAmount > 0) {
-      const pmId = (paymentMethodId || oldBill.payment_method_id || "cash").toString();
-      const { getServerPaymentMethodBalance } = await import("@/lib/payment-methods/balance-check");
-      const serverBalance = await getServerPaymentMethodBalance({
+      const balanceCheck = await assertOutgoingSplitBalances({
         userId: user.id,
-        paymentMethodId: pmId,
-        excludeTransaction: {
-          amount: Number(oldBill.paid_amount) || 0,
-          paymentMethodId: oldBill.payment_method_id?.toString(),
-        },
+        splits: resolvedSplits.length > 0
+          ? resolvedSplits
+          : [{ method: (storedPayment.method || paymentMethodId || oldBill.payment_method_id || "cash").toString(), amount: finalPaidAmount }],
+        excludeSource: oldBill,
       });
-
-      if (finalPaidAmount > serverBalance) {
+      if (!balanceCheck.ok) {
         return NextResponse.json(
           {
             error: "insufficient_balance",
-            message: `Insufficient balance in selected payment method. Available: Rs. ${serverBalance.toFixed(2)}, Required: Rs. ${finalPaidAmount.toFixed(2)}`,
-            availableBalance: serverBalance,
-            requiredAmount: finalPaidAmount,
+            message: balanceCheck.message,
+            availableBalance: balanceCheck.availableBalance,
+            requiredAmount: balanceCheck.requiredAmount,
           },
           { status: 400 }
         );
@@ -589,6 +615,14 @@ export async function PUT(request: Request) {
 
     const productsCollection = await getCollection(COLLECTIONS.PRODUCTS);
 
+    // Collect product IDs in the incoming updated bill so we only resequence them once (in applyPurchaseInwardServer),
+    // while any product removed from the bill still gets resequenced inside reversePurchaseInwardServer.
+    const incomingProductIds = new Set<string>(
+      (Array.isArray(items) ? items : oldBill.items || [])
+        .map((it: any) => it?.product_id?.toString())
+        .filter((pid: any): pid is string => Boolean(pid))
+    );
+
     // Revert stock and batches of old items
     const { reversePurchaseInwardServer, applyPurchaseInwardServer } = await import("@/lib/inventory/valuation-engine");
     if (oldBill.items && oldBill.items.length > 0) {
@@ -596,6 +630,7 @@ export async function PUT(request: Request) {
         userId: user.id,
         billId: billObjId.toString(),
         items: oldBill.items,
+        skipResequenceProductIds: incomingProductIds,
       });
     }
 
@@ -658,8 +693,9 @@ export async function PUT(request: Request) {
       paid_amount: finalPaidAmount,
       balance_due: finalBalanceDue,
       is_paid: finalIsPaid,
-      payment_method_id: paymentMethodId || null,
+      payment_method_id: storedPayment.method ? toStoredMethodId(storedPayment.method) : (paymentMethodId || null),
       payment_method_name: paymentMethodName || null,
+      splits: storedPayment.splits || [],
       description: description || null,
     };
 
@@ -797,18 +833,16 @@ export async function PUT(request: Request) {
           },
         });
 
-        // Add transaction
-        await transactionsCollection.insertOne({
-          user_id: userObjId,
-          amount: finalPaidAmount,
-          status: "completed",
+        await insertSplitCashTransactions({
+          userId: user.id,
+          orderId: billObjId,
+          splits: resolvedSplits,
+          amountFallback: finalPaidAmount,
+          methodFallback: (storedPayment.method || paymentMethodId || "cash").toString(),
           category: "purchasing",
           type: "expense",
           description: `Payment for purchase bill #${billObjId.toString()}`,
-          payment_date: finalBillDate,
-          payment_method_id: paymentMethodId && isValidObjectId(paymentMethodId) ? toObjectId(paymentMethodId) : (paymentMethodId || "cash"),
-          order_id: billObjId,
-          created_at: new Date(),
+          paymentDate: finalBillDate,
         });
       } catch (err) {
         console.error("Error recording updated payment:", err);

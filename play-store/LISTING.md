@@ -39,7 +39,7 @@ WHAT YOU CAN DO
 • Customer khata (udhaar)
 Keep party balances, payment history, and reminders so you always know who owes you and whom you owe.
 
-• Invoices and sales
+• Sale Invoices and sales
 Create invoices, quotations, counter sales, and sale returns. Print on A4, letter, or 58mm/80mm thermal printers.
 
 • Purchases and expenses

@@ -2,9 +2,10 @@
 
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useTranslations } from "next-intl";
-import { formatCurrency, formatStatementDate, cn } from "@/lib/utils";
+import { capitalizeShopName, formatCurrency, formatStatementDate, cn } from "@/lib/utils";
 import { getDaysAgoHTMLDate, getTodayHTMLDate, parsePKTDateBoundary, toHTMLDateString } from "@/lib/date-utils";
 import { db } from "@/lib/db/offline-db";
+import { getAmountPaidByMethod } from "@/lib/payment-methods/payment-splits";
 import {
   Dialog,
   DialogContent,
@@ -83,7 +84,7 @@ export function BankAccountStatementModal({
         if (res.ok) {
           const data = await res.json();
           setBranding({
-            name: data.companyName || "",
+            name: capitalizeShopName(data.companyName || ""),
             address: data.companyAddress || "",
             phone: data.companyPhone || "",
             email: data.companyEmail || "",
@@ -143,8 +144,7 @@ export function BankAccountStatementModal({
       const allTxns: any[] = [];
 
       partyTransactions.forEach((t: any) => {
-        if (matchMethod(t.paymentMethodId || t.payment_method_id, t.paymentMethodName || t.account_name)) {
-          const amount = Number(t.paymentAmount || t.payment_amount || t.amount || 0);
+        const amount = getAmountPaidByMethod(t, (method) => matchMethod(method, t.paymentMethodName || t.account_name));
           if (amount > 0) {
             const isPaymentOut = t.type === "payment-out";
             const voucherNo = t.paymentNumber || t.payment_number || t.voucher_no || null;
@@ -161,7 +161,6 @@ export function BankAccountStatementModal({
               createdAt: new Date(t.created_at || txnDate || Date.now()).getTime(),
             });
           }
-        }
       });
 
       (vendorTransactions || []).forEach((t: any) => {
@@ -187,31 +186,26 @@ export function BankAccountStatementModal({
       });
 
       orders.forEach((o: any) => {
-        const method = o.payment?.method || o.payment_method_id || o.paymentMethodId;
-        if (matchMethod(method)) {
-          const paidAmount = Number(o.payment?.paid_amount || o.paid_amount || o.paidAmount || 0);
-          if (paidAmount > 0) {
-            const voucherNo = o.invoice_no || o.order_number || null;
-            const orderDate = o.sale_date || o.order_date || o.date || o.payment?.paid_date || o.created_at;
-            allTxns.push({
-              id: String(o.id || o._id),
-              type: "Sale Invoice",
-              rawType: "order",
-              voucherNo,
-              description: "Sale Invoice",
-              amount: paidAmount,
-              direction: "IN",
-              dateTime: new Date(orderDate || Date.now()).toISOString(),
-              createdAt: new Date(o.created_at || orderDate || Date.now()).getTime(),
-            });
-          }
+        const paidAmount = getAmountPaidByMethod(o, (method) => matchMethod(method));
+        if (paidAmount > 0) {
+          const voucherNo = o.invoice_no || o.order_number || null;
+          const orderDate = o.sale_date || o.order_date || o.date || o.payment?.paid_date || o.created_at;
+          allTxns.push({
+            id: String(o.id || o._id),
+            type: "Sale Invoice",
+            rawType: "order",
+            voucherNo,
+            description: "Sale Invoice",
+            amount: paidAmount,
+            direction: "IN",
+            dateTime: new Date(orderDate || Date.now()).toISOString(),
+            createdAt: new Date(o.created_at || orderDate || Date.now()).getTime(),
+          });
         }
       });
 
       purchaseBills.forEach((p: any) => {
-        const method = p.payment?.method || p.payment_method_id || p.paymentMethodId;
-        if (matchMethod(method)) {
-          const paidAmount = Number(p.payment?.paid_amount || p.paid_amount || p.paidAmount || 0);
+        const paidAmount = getAmountPaidByMethod(p, (method) => matchMethod(method));
           if (paidAmount > 0) {
             const voucherNo = p.bill_no || p.purchase_number || null;
             const pbDate = p.payment?.paid_date || p.purchase_date || p.bill_date || p.date || p.created_at;
@@ -227,14 +221,11 @@ export function BankAccountStatementModal({
               createdAt: new Date(p.created_at || pbDate || Date.now()).getTime(),
             });
           }
-        }
       });
 
       saleReturns.forEach((s: any) => {
         if (s.is_delete === 1 || s.is_deleted === true) return;
-        const method = s.paymentMethodId || s.payment_method_id;
-        if (matchMethod(method)) {
-          const paidAmount = Number(s.paidAmount || s.paid_amount || 0);
+        const paidAmount = getAmountPaidByMethod(s, (method) => matchMethod(method));
           if (paidAmount > 0) {
             const voucherNo = s.return_number || s.returnNumber || null;
             const srDate = s.date || s.return_date || s.created_at;
@@ -250,14 +241,11 @@ export function BankAccountStatementModal({
               createdAt: new Date(s.created_at || srDate || Date.now()).getTime(),
             });
           }
-        }
       });
 
       purchaseReturns.forEach((pr: any) => {
         if (pr.is_delete === 1 || pr.is_delete === "1" || pr.is_deleted === true) return;
-        const method = pr.paymentMethodId || pr.payment_method_id;
-        if (matchMethod(method, pr.paymentMethodName || pr.payment_method_name)) {
-          const receivedAmount = Number(pr.receivedAmount || pr.received_amount || 0);
+        const receivedAmount = getAmountPaidByMethod(pr, (method) => matchMethod(method, pr.paymentMethodName || pr.payment_method_name));
           if (receivedAmount > 0) {
             const voucherNo = pr.return_number || pr.returnNumber || null;
             const prDate = pr.date || pr.return_date || pr.created_at;
@@ -274,7 +262,6 @@ export function BankAccountStatementModal({
               createdAt: new Date(pr.created_at || prDate || Date.now()).getTime(),
             });
           }
-        }
       });
 
       expenses.forEach((e: any) => {

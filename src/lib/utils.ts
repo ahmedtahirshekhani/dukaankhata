@@ -7,6 +7,13 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
 }
 
+export function capitalizeShopName(value?: string | null): string {
+  if (!value) return "";
+  return value.replace(/(^|\s+)(\S)/g, (_match, space: string, char: string) => {
+    return `${space}${char.toLocaleUpperCase()}`;
+  });
+}
+
 // Detect the user's timezone reliably.
 // - On the client (browser), use Intl API.
 // - On the server (SSR), fall back to Pakistan (Asia/Karachi) unless overridden.

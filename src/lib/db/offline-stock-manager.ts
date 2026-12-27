@@ -1,7 +1,7 @@
 import { db } from "@/lib/db/offline-db";
 import { calculateMovingAverage, calculateMovingAverageWithPrior } from "@/lib/inventory/valuation-calc";
 import { SyncEngine } from "@/lib/sync/sync-engine";
-import { parsePKTDateBoundary } from "@/lib/date-utils";
+import { parsePKTDateBoundary, combinePKTDateWithCreatedTime, toHTMLDateString } from "@/lib/date-utils";
 
 const roundToPrecision = (num: number, decimals: number = 5) => {
   const factor = Math.pow(10, decimals);
@@ -120,7 +120,7 @@ export async function adjustOfflineStockWithValuation(
         });
 
         if (valuationMethod === "fifo") {
-          await reconcileOfflineUnfulfilledSales(prodIdStr);
+          await resequenceOfflineProductFIFOBatches(prodIdStr);
         } else if (valuationMethod === "average") {
           await reconcileOfflineAverageUnfulfilledSales(prodIdStr, computedAverageCost, qtyChange);
         }
@@ -204,6 +204,11 @@ export async function adjustOfflineStockWithValuation(
   }
 
   await db.products.update(prodIdStr, updateFields);
+
+  // If a purchase batch was reversed in FIFO mode, resequence remaining offline batches and orders
+  if (qtyChange < 0 && batchInfo?.source_id && valuationMethod === "fifo") {
+    await resequenceOfflineProductFIFOBatches(prodIdStr);
+  }
 }
 
 /**
@@ -287,12 +292,15 @@ export async function consumeOfflineBatchesOnSale(options: {
       }
     }
 
+    const lastConsumedCost = Number(consumedBatches[consumedBatches.length - 1]?.cost_price) || 0;
+    const deficitUnitCost = lastConsumedCost > 0 ? lastConsumedCost : fallbackCostPrice;
+
     if (unfulfilledQty > 0) {
-      const unfulfilledCost = roundToPrecision(unfulfilledQty * fallbackCostPrice, 2);
+      const unfulfilledCost = roundToPrecision(unfulfilledQty * deficitUnitCost, 2);
       totalCogs += unfulfilledCost;
     }
 
-    const effectiveUnitCost = saleQty > 0 ? roundToPrecision(totalCogs / saleQty, 2) : fallbackCostPrice;
+    const effectiveUnitCost = saleQty > 0 ? roundToPrecision(totalCogs / saleQty, 2) : deficitUnitCost;
 
     return {
       consumed_batches: consumedBatches,
@@ -631,6 +639,247 @@ export async function reverseOfflinePurchaseReturnOutward(options: {
 }
 
 /**
+ * Fully re-sequences offline FIFO batches in Dexie across all outward sales, adjustments, and purchase returns.
+ * Mirrors `resequenceProductFIFOBatchesServer` so offline UI stays accurate on backdated/edited purchases.
+ */
+export async function resequenceOfflineProductFIFOBatches(productId: string | number): Promise<void> {
+  const prodIdStr = String(productId);
+  if (!prodIdStr) return;
+
+  try {
+    const valuationMethod = typeof window !== "undefined"
+      ? (localStorage.getItem("setting_stockValuationMethod") || "average")
+      : "average";
+    if (valuationMethod !== "fifo") return;
+
+    const product = await db.products.get(prodIdStr);
+    const fallbackCost = Number((product as any)?.cost_price ?? (product as any)?.purchase_price) || 0;
+
+    const allBatches = await db.inventory_batches.where("product_id").equals(prodIdStr).toArray();
+    const batches = allBatches.filter((b: any) => !b.is_delete);
+
+    batches.sort((a: any, b: any) => {
+      const isOpeningA = a.source_type === "opening_stock" || a.batch_number === "OPENING";
+      const isOpeningB = b.source_type === "opening_stock" || b.batch_number === "OPENING";
+      if (isOpeningA && !isOpeningB) return -1;
+      if (!isOpeningA && isOpeningB) return 1;
+
+      const dayA = toHTMLDateString(a.batch_date || a.created_at) || "";
+      const dayB = toHTMLDateString(b.batch_date || b.created_at) || "";
+      if (dayA !== dayB) return dayA.localeCompare(dayB);
+
+      const createdA = new Date(a.created_at || a.batch_date || 0).getTime();
+      const createdB = new Date(b.created_at || b.batch_date || 0).getTime();
+      return createdA - createdB;
+    });
+
+    for (const b of batches) {
+      b.remaining_quantity = Number(b.initial_quantity) || 0;
+    }
+
+    const latestBatchCost =
+      batches.length > 0 ? Number(batches[batches.length - 1]?.cost_price) || 0 : 0;
+
+    const [allOrders, allAdjustments, allPurchaseReturns] = await Promise.all([
+      db.orders.toArray(),
+      db.stock_adjustments.where("product_id").equals(prodIdStr).toArray(),
+      db.purchase_return_transactions ? db.purchase_return_transactions.toArray() : Promise.resolve([]),
+    ]);
+
+    type OfflineOutward = {
+      type: "order" | "adjustment" | "purchase_return";
+      date: Date;
+      createdAt: Date;
+      quantity: number;
+      doc: any;
+      itemIndex?: number;
+    };
+
+    const outwardEvents: OfflineOutward[] = [];
+
+    for (const order of allOrders) {
+      if (order.status === "cancelled" || !Array.isArray(order.items)) continue;
+      const orderDate = new Date(order.sale_date || order.date || order.created_at || 0);
+      const orderCreatedAt = new Date(order.created_at || orderDate);
+      order.items.forEach((it: any, idx: number) => {
+        if (String(it.product_id || it.productId) === prodIdStr) {
+          const qty = Number(it.quantity) || 0;
+          if (qty > 0) {
+            outwardEvents.push({
+              type: "order",
+              date: orderDate,
+              createdAt: orderCreatedAt,
+              quantity: qty,
+              doc: order,
+              itemIndex: idx,
+            });
+          }
+        }
+      });
+    }
+
+    for (const adj of allAdjustments) {
+      if (adj.is_delete || adj.action_type !== "reduce" || (adj.stock_type && adj.stock_type !== "available")) continue;
+      const adjDate = new Date(adj.date || adj.adjustment_date || adj.created_at || 0);
+      const adjCreatedAt = new Date(adj.created_at || adjDate);
+      const qty = Number(adj.quantity) || 0;
+      if (qty > 0) {
+        outwardEvents.push({
+          type: "adjustment",
+          date: adjDate,
+          createdAt: adjCreatedAt,
+          quantity: qty,
+          doc: adj,
+        });
+      }
+    }
+
+    for (const pr of allPurchaseReturns as any[]) {
+      if (pr.is_deleted === true || pr.is_delete === 1 || pr.is_delete === "1" || !Array.isArray(pr.items)) continue;
+      const prDate = new Date(pr.date || pr.return_date || pr.created_at || 0);
+      const prCreatedAt = new Date(pr.created_at || prDate);
+      pr.items.forEach((it: any, idx: number) => {
+        if (String(it.productId || it.product_id) === prodIdStr) {
+          const qty = Number(it.quantity) || 0;
+          if (qty > 0) {
+            outwardEvents.push({
+              type: "purchase_return",
+              date: prDate,
+              createdAt: prCreatedAt,
+              quantity: qty,
+              doc: pr,
+              itemIndex: idx,
+            });
+          }
+        }
+      });
+    }
+
+    outwardEvents.sort((a, b) => {
+      const dayA = toHTMLDateString(a.date) || "";
+      const dayB = toHTMLDateString(b.date) || "";
+      if (dayA !== dayB) return dayA.localeCompare(dayB);
+      return a.createdAt.getTime() - b.createdAt.getTime();
+    });
+
+    const modifiedOrders = new Map<string, any>();
+    const modifiedAdjustments = new Map<string, any>();
+    const modifiedPurchaseReturns = new Map<string, any>();
+
+    for (const event of outwardEvents) {
+      let neededQty = event.quantity;
+      const splits: any[] = [];
+
+      for (const batch of batches) {
+        if (neededQty <= 0) break;
+        const available = Number(batch.remaining_quantity) || 0;
+        if (available <= 0) continue;
+
+        const take = Math.min(available, neededQty);
+        const bCost = Number(batch.cost_price) || 0;
+        const splitTotal = roundToPrecision(take * bCost, 2);
+
+        batch.remaining_quantity = roundToPrecision(available - take, 5);
+        neededQty = roundToPrecision(neededQty - take, 5);
+
+        splits.push({
+          batch_id: batch.id || batch._id,
+          batch_number: batch.batch_number || "BATCH",
+          quantity: take,
+          cost_price: bCost,
+          total_cost: splitTotal,
+          reconciled_at: new Date().toISOString(),
+        });
+      }
+
+      if (event.type === "order") {
+        const order = event.doc;
+        const it = order.items[event.itemIndex!];
+        it.batch_splits = splits;
+        it.unfulfilled_quantity = neededQty;
+        it.is_oversold = neededQty > 0;
+
+        const lastSplitCost = Number(splits[splits.length - 1]?.cost_price) || 0;
+        const deficitUnitCost =
+          lastSplitCost > 0
+            ? lastSplitCost
+            : latestBatchCost > 0
+            ? latestBatchCost
+            : fallbackCost;
+        it.unfulfilled_cost_price = neededQty > 0 ? deficitUnitCost : 0;
+
+        const splitsCostTotal = splits.reduce((acc: number, sp: any) => acc + (Number(sp.total_cost) || 0), 0);
+        const unfulfilledFallback = roundToPrecision(neededQty * deficitUnitCost, 2);
+        const newTotalCogs = roundToPrecision(splitsCostTotal + unfulfilledFallback, 2);
+        it.total_cogs = newTotalCogs;
+        it.cost_price = event.quantity > 0 ? roundToPrecision(newTotalCogs / event.quantity, 2) : deficitUnitCost;
+
+        if (order.id) modifiedOrders.set(String(order.id), order);
+      } else if (event.type === "adjustment") {
+        const adj = event.doc;
+        adj.batch_splits = splits;
+        if (adj.id) modifiedAdjustments.set(String(adj.id), adj);
+      } else if (event.type === "purchase_return") {
+        const pr = event.doc;
+        const it = pr.items[event.itemIndex!];
+        if (it) {
+          it.batch_splits = splits;
+          if (pr.id) modifiedPurchaseReturns.set(String(pr.id), pr);
+        }
+      }
+    }
+
+    for (const batch of batches) {
+      if (!batch.id) continue;
+      const finalRem = Number(batch.remaining_quantity) || 0;
+      await db.inventory_batches.update(batch.id, {
+        remaining_quantity: finalRem,
+        status: finalRem <= 0 ? "depleted" : "active",
+        updated_at: new Date().toISOString(),
+      });
+    }
+
+    for (const order of Array.from(modifiedOrders.values())) {
+      await db.orders.update(order.id, {
+        items: order.items,
+        updated_at: new Date().toISOString(),
+      });
+    }
+
+    for (const adj of Array.from(modifiedAdjustments.values())) {
+      await db.stock_adjustments.update(adj.id, {
+        batch_splits: adj.batch_splits,
+        updated_at: new Date().toISOString(),
+      });
+    }
+
+    for (const pr of Array.from(modifiedPurchaseReturns.values())) {
+      if (db.purchase_return_transactions) {
+        await db.purchase_return_transactions.update(pr.id, {
+          items: pr.items,
+          updated_at: new Date().toISOString(),
+        });
+      }
+    }
+
+    const activeBatch = batches.find((b: any) => Number(b.remaining_quantity) > 0);
+    const resolvedFifoCost =
+      activeBatch && Number(activeBatch.cost_price) > 0
+        ? Number(activeBatch.cost_price)
+        : latestBatchCost;
+    if (resolvedFifoCost > 0) {
+      await db.products.update(prodIdStr, {
+        cost_price: resolvedFifoCost,
+        cost_price_str: resolvedFifoCost.toString(),
+        purchase_price: resolvedFifoCost,
+      });
+    }
+  } catch (err) {
+    console.error("Failed to resequence offline FIFO batches:", err);
+  }
+}
+
+/**
  * Auto-reconciles unfulfilled sales in Dexie offline database when a new batch is added offline.
  */
 export async function reconcileOfflineUnfulfilledSales(productId: string | number): Promise<void> {
@@ -720,10 +969,15 @@ export async function reconcileOfflineUnfulfilledSales(productId: string | numbe
           item.is_oversold = deficitQty > 0;
 
           const splitsCostTotal = currentSplits.reduce((acc: number, sp: any) => acc + (Number(sp.total_cost) || 0), 0);
-          const fallback = Number(item.cost_price) || 0;
-          const newTotalCogs = roundToPrecision(splitsCostTotal + (deficitQty * fallback), 2);
+          const lastSplitCost = Number(currentSplits[currentSplits.length - 1]?.cost_price) || 0;
+          const productDoc = await db.products.get(prodIdStr);
+          const productFallback = Number((productDoc as any)?.cost_price ?? (productDoc as any)?.purchase_price) || 0;
+          const deficitUnitCost = lastSplitCost > 0 ? lastSplitCost : (productFallback > 0 ? productFallback : (Number(item.cost_price) || 0));
+          item.unfulfilled_cost_price = deficitQty > 0 ? deficitUnitCost : 0;
+
+          const newTotalCogs = roundToPrecision(splitsCostTotal + (deficitQty * deficitUnitCost), 2);
           item.total_cogs = newTotalCogs;
-          item.cost_price = itemQty > 0 ? roundToPrecision(newTotalCogs / itemQty, 2) : fallback;
+          item.cost_price = itemQty > 0 ? roundToPrecision(newTotalCogs / itemQty, 2) : deficitUnitCost;
 
           orderModified = true;
         }
@@ -1737,19 +1991,9 @@ export async function getOfflineProductStockValuationHistory(options: {
     partyMap.set(String(p.id || (p as any)._id), p.company_name || p.name || "Party");
   }
 
-  // Helper to get exact timestamp combining date and time down to milliseconds
+  // Helper to get exact PKT-safe timestamp combining calendar day and creation time without TZ drift
   const getExactTimestamp = (dateVal: any, createdAtVal: any): Date => {
-    if (!dateVal && !createdAtVal) return new Date();
-    const base = dateVal ? new Date(dateVal) : new Date(createdAtVal);
-    if (isNaN(base.getTime())) return createdAtVal ? new Date(createdAtVal) : new Date();
-
-    if (createdAtVal) {
-      const created = new Date(createdAtVal);
-      if (!isNaN(created.getTime())) {
-        base.setHours(created.getHours(), created.getMinutes(), created.getSeconds(), created.getMilliseconds());
-      }
-    }
-    return base;
+    return combinePKTDateWithCreatedTime(dateVal, createdAtVal);
   };
 
   const rawMovements: any[] = [];
@@ -1797,8 +2041,12 @@ export async function getOfflineProductStockValuationHistory(options: {
     initialOpeningCost = Number((product as any).purchase_price || product.cost_price || 0);
   }
 
-  // Fallback: If no opening batch was recorded, check if initial stock existed at creation
-  if (initialOpeningQty <= 0) {
+  // Fallback for legacy products only: never fabricate opening stock when initial_quantity/opening_stock was explicitly 0
+  const hasExplicitOpeningField =
+    ((product as any).initial_quantity !== undefined && (product as any).initial_quantity !== null) ||
+    ((product as any).opening_stock !== undefined && (product as any).opening_stock !== null);
+
+  if (initialOpeningQty <= 0 && !openingBatch && !hasExplicitOpeningField) {
     const totalPurchased = allPurchaseBills.reduce((acc, b) => {
       const matched = (b.items || []).filter((it: any) => String(it.product_id) === prodIdStr);
       return acc + matched.reduce((mAcc: number, it: any) => mAcc + (Number(it.quantity) || 0), 0);
@@ -1813,8 +2061,14 @@ export async function getOfflineProductStockValuationHistory(options: {
       const matched = (r.items || []).filter((it: any) => String(it.productId || it.product_id) === prodIdStr);
       return acc + matched.reduce((mAcc: number, it: any) => mAcc + (Number(it.quantity) || 0), 0);
     }, 0);
+    const totalPurchaseReturned = allPurchaseReturns
+      .filter((pr: any) => pr.is_delete !== 1 && pr.is_delete !== "1" && pr.is_deleted !== true)
+      .reduce((acc: number, pr: any) => {
+        const matched = (pr.items || []).filter((it: any) => String(it.productId || it.product_id) === prodIdStr);
+        return acc + matched.reduce((mAcc: number, it: any) => mAcc + (Number(it.quantity) || 0), 0);
+      }, 0);
     const curStockNum = Number((product as any).quantity || (product as any).in_stock || 0);
-    const impliedOpening = Math.round((curStockNum - (totalPurchased + totalAdjustAdd + totalReturned - totalSold - totalAdjustReduce)) * 1000) / 1000;
+    const impliedOpening = Math.round((curStockNum - (totalPurchased + totalAdjustAdd + totalReturned - totalSold - totalAdjustReduce - totalPurchaseReturned)) * 1000) / 1000;
     if (impliedOpening > 0) {
       initialOpeningQty = impliedOpening;
     }
@@ -1906,6 +2160,16 @@ export async function getOfflineProductStockValuationHistory(options: {
         });
 
         if (unfulfilledQty > 0) {
+          const lastSplitCost = Number(splits[splits.length - 1]?.cost_price) || 0;
+          const deficitUnitCost =
+            Number(it.unfulfilled_cost_price) > 0
+              ? Number(it.unfulfilled_cost_price)
+              : lastSplitCost > 0
+              ? lastSplitCost
+              : productMasterCost > 0
+              ? productMasterCost
+              : costPrice;
+
           rawMovements.push({
             id: `so-${order.id || (order as any)._id}-${it.product_id}-deficit`,
             date: d,
@@ -1915,7 +2179,7 @@ export async function getOfflineProductStockValuationHistory(options: {
             inwardQty: 0,
             outwardQty: unfulfilledQty,
             unitRate: price,
-            costPrice: costPrice,
+            costPrice: deficitUnitCost,
             totalAmount: Math.round(unfulfilledQty * price * 100) / 100,
             batchNumber: "DEFICIT",
             batchSplits: [],
@@ -2170,12 +2434,14 @@ export async function getOfflineProductStockValuationHistory(options: {
         effectiveRate = m.unitRate > 0 ? m.unitRate : lastKnownCost;
         lastKnownCost = effectiveRate;
         runningValuation = roundToPrecision(runningValuation + (m.inwardQty * effectiveRate), 2);
+        if (Math.abs(runningBalance) < 0.0001 && Math.abs(runningValuation) < 0.01) runningValuation = 0;
         impactFormula = `FIFO Inward: ${m.inwardQty} units @ ${effectiveRate}`;
       } else if (m.type === "adjustment_add") {
         runningBalance = roundToPrecision(runningBalance + m.inwardQty, 3);
         effectiveRate = m.costPrice > 0 ? m.costPrice : lastKnownCost;
         lastKnownCost = effectiveRate;
         runningValuation = roundToPrecision(runningValuation + (m.inwardQty * effectiveRate), 2);
+        if (Math.abs(runningBalance) < 0.0001 && Math.abs(runningValuation) < 0.01) runningValuation = 0;
         impactFormula = `Adj (+): Added ${m.inwardQty} units @ ${effectiveRate}`;
       } else if (m.type === "sale_return") {
         runningBalance = roundToPrecision(runningBalance + m.inwardQty, 3);
@@ -2184,30 +2450,28 @@ export async function getOfflineProductStockValuationHistory(options: {
         m.costPrice = effectiveRate;
         m.totalAmount = roundToPrecision(m.inwardQty * effectiveRate, 2);
         runningValuation = roundToPrecision(runningValuation + (m.inwardQty * effectiveRate), 2);
+        if (Math.abs(runningBalance) < 0.0001 && Math.abs(runningValuation) < 0.01) runningValuation = 0;
         impactFormula = `Sale Return (${m.inwardQty} units) returned to inventory @ ${effectiveRate}`;
       } else if (m.type === "sale") {
         runningBalance = roundToPrecision(runningBalance - m.outwardQty, 3);
         effectiveRate = m.costPrice > 0 ? m.costPrice : lastKnownCost;
         cogs = roundToPrecision(m.outwardQty * effectiveRate, 2);
-        runningValuation = runningBalance > 0
-          ? Math.max(0, roundToPrecision(runningValuation - cogs, 2))
-          : roundToPrecision(runningBalance * effectiveRate, 2);
+        runningValuation = roundToPrecision(runningValuation - cogs, 2);
+        if (Math.abs(runningBalance) < 0.0001 && Math.abs(runningValuation) < 0.01) runningValuation = 0;
         impactFormula = `FIFO Depleted: ${m.outwardQty} units @ ${effectiveRate} (COGS: ${cogs})`;
       } else if (m.type === "adjustment_reduce") {
         runningBalance = roundToPrecision(runningBalance - m.outwardQty, 3);
         effectiveRate = m.costPrice > 0 ? m.costPrice : lastKnownCost;
         cogs = roundToPrecision(m.outwardQty * effectiveRate, 2);
-        runningValuation = runningBalance > 0
-          ? Math.max(0, roundToPrecision(runningValuation - cogs, 2))
-          : roundToPrecision(runningBalance * effectiveRate, 2);
+        runningValuation = roundToPrecision(runningValuation - cogs, 2);
+        if (Math.abs(runningBalance) < 0.0001 && Math.abs(runningValuation) < 0.01) runningValuation = 0;
         impactFormula = `Adj (-): Reduced ${m.outwardQty} units @ ${effectiveRate} (COGS: ${cogs})`;
       } else if (m.type === "purchase_return") {
         runningBalance = roundToPrecision(runningBalance - m.outwardQty, 3);
         effectiveRate = m.costPrice > 0 ? m.costPrice : lastKnownCost;
         cogs = roundToPrecision(m.outwardQty * effectiveRate, 2);
-        runningValuation = runningBalance > 0
-          ? Math.max(0, roundToPrecision(runningValuation - cogs, 2))
-          : roundToPrecision(runningBalance * effectiveRate, 2);
+        runningValuation = roundToPrecision(runningValuation - cogs, 2);
+        if (Math.abs(runningBalance) < 0.0001 && Math.abs(runningValuation) < 0.01) runningValuation = 0;
         impactFormula = `Purchase Return: Returned ${m.outwardQty} units @ ${effectiveRate}`;
       }
 

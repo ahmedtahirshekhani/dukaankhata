@@ -11,6 +11,12 @@ import { appendCustomerLedgerEntry } from '@/lib/ledger/customer-ledger';
 import { generateReferenceNumber } from '@/lib/utils';
 import { getTodayHTMLDate, parseSafeDate, toHTMLDateString } from '@/lib/date-utils';
 import { requireAnyPermission } from "@/lib/auth/rbac";
+import { formatPaymentMethodNames } from "@/lib/payment-methods/payment-splits";
+import {
+  assertOutgoingSplitBalances,
+  resolveStoredDocumentPayment,
+  toStoredMethodId,
+} from "@/lib/payment-methods/resolve-document-payment";
 
 export async function GET(req: NextRequest) {
   try {
@@ -48,7 +54,10 @@ export async function GET(req: NextRequest) {
     ]);
 
     const customerIds = Array.from(new Set(items.map((i) => i.customer_id?.toString()).filter(Boolean))).filter(isValidObjectId);
-    const allPaymentMethodIds = Array.from(new Set(items.map((i) => i.payment_method_id?.toString()).filter(Boolean)));
+    const allPaymentMethodIds = Array.from(new Set(items.flatMap((i) => [
+      i.payment_method_id?.toString(),
+      ...((Array.isArray(i.splits) ? i.splits : []).map((split: any) => split?.method?.toString())),
+    ]).filter(Boolean)));
     const dbPaymentMethodIds = allPaymentMethodIds.filter(isValidObjectId);
 
     const customers = customerIds.length > 0
@@ -84,7 +93,8 @@ export async function GET(req: NextRequest) {
       customerName: item.customer_id ? customerMap[item.customer_id.toString()] ?? '' : '',
       paymentAmount: item.payment_amount ?? 0,
       paymentMethodId: item.payment_method_id?.toString() ?? '',
-      paymentMethodName: item.payment_method_id ? paymentMethodMap[item.payment_method_id.toString()] ?? '' : '',
+      paymentMethodName: formatPaymentMethodNames(item, new Map(Object.entries(paymentMethodMap)), item.payment_method_id ? paymentMethodMap[item.payment_method_id.toString()] ?? '' : ''),
+      splits: Array.isArray(item.splits) ? item.splits : undefined,
       date: item.date ? (typeof item.date === 'string' ? item.date : new Date(item.date).toISOString()) : '',
       type: item.type ?? 'payment-in',
       created_at: item.created_at ? new Date(item.created_at).toISOString() : undefined,
@@ -122,35 +132,38 @@ export async function POST(req: NextRequest) {
     const isPaymentIn = type === 'payment-in';
     const paymentNumber = body?.paymentNumber ?? body?.payment_number ?? generateReferenceNumber(isPaymentIn ? 'PAY-IN' : 'PAY-OUT');
     const customerId = body?.customerId ?? body?.customer_id ?? '';
-    const paymentAmount = typeof body?.paymentAmount === 'number' ? body.paymentAmount : parseFloat(body?.paymentAmount) || 0;
-    const paymentMethodId = body?.paymentMethodId ?? body?.payment_method_id ?? '';
     const dateStr = body?.date ?? getTodayHTMLDate();
 
     if (!customerId || !isValidObjectId(customerId)) {
       return NextResponse.json({ error: 'Valid customer is required' }, { status: 400 });
     }
-    const isHardcodedMethod = paymentMethodId === 'cash' || paymentMethodId === 'cheque';
-    if (!paymentMethodId || (!isHardcodedMethod && !isValidObjectId(paymentMethodId))) {
-      return NextResponse.json({ error: 'Valid payment method is required' }, { status: 400 });
+
+    const resolvedPayment = await resolveStoredDocumentPayment({
+      userId: user.id,
+      body,
+      amountKeys: ['paymentAmount', 'payment_amount', 'paidAmount', 'paid_amount'],
+    });
+    if (!resolvedPayment.ok) {
+      return NextResponse.json({ error: resolvedPayment.error }, { status: 400 });
     }
+    const paymentAmount = resolvedPayment.payment.amount;
+    const paymentMethodId = resolvedPayment.payment.method;
     if (paymentAmount <= 0) {
       return NextResponse.json({ error: 'Payment amount must be greater than 0' }, { status: 400 });
     }
 
     if (type === 'payment-out') {
-      const { getServerPaymentMethodBalance } = await import('@/lib/payment-methods/balance-check');
-      const serverBalance = await getServerPaymentMethodBalance({
+      const balanceCheck = await assertOutgoingSplitBalances({
         userId: user.id,
-        paymentMethodId,
+        splits: resolvedPayment.splits,
       });
-
-      if (paymentAmount > serverBalance) {
+      if (!balanceCheck.ok) {
         return NextResponse.json(
           {
             error: 'insufficient_balance',
-            message: `Insufficient balance in selected payment method. Available: Rs. ${serverBalance.toFixed(2)}, Required: Rs. ${paymentAmount.toFixed(2)}`,
-            availableBalance: serverBalance,
-            requiredAmount: paymentAmount,
+            message: balanceCheck.message,
+            availableBalance: balanceCheck.availableBalance,
+            requiredAmount: balanceCheck.requiredAmount,
           },
           { status: 400 }
         );
@@ -166,7 +179,8 @@ export async function POST(req: NextRequest) {
       customer_id: toObjectId(customerId),
       payment_number: paymentNumber,
       payment_amount: paymentAmount,
-      payment_method_id: isHardcodedMethod ? paymentMethodId : toObjectId(paymentMethodId),
+      payment_method_id: toStoredMethodId(paymentMethodId),
+      splits: resolvedPayment.payment.splits || [],
       date,
       type,
       created_at: now,

@@ -30,6 +30,9 @@ import { Switch } from "../ui/switch";
 import { toast } from "sonner";
 import { db } from "@/lib/db/offline-db";
 import { getTodayHTMLDate, toHTMLDateString } from "@/lib/date-utils";
+import { getPaymentSplits } from "@/lib/payment-methods/payment-splits";
+import { capitalizeShopName } from "@/lib/utils";
+import { useOfflinePaymentMethods } from "@/lib/hooks/useOfflineData";
 
 export const normalizeWhatsAppNumber = (phone?: string) => {
   if (!phone) return "";
@@ -271,6 +274,7 @@ interface InvoicePreviewDialogProps {
     paid_amount: number;
     paid_date: string;
     no_payment_at_all: boolean;
+    splits?: { method: string; amount: number }[];
   } | null;
   companyName?: string;
   companyAddress?: string;
@@ -383,6 +387,7 @@ export function InvoicePreviewDialog({
 }: InvoicePreviewDialogProps) {
   const t = useTranslations("invoice");
   const tCommon = useTranslations("common");
+  const paymentMethods = useOfflinePaymentMethods() || [];
 
   const [noPaymentAtAll, setNoPaymentAtAll] = useState(
     initialPayment?.no_payment_at_all || false,
@@ -399,10 +404,13 @@ export function InvoicePreviewDialog({
       ? toHTMLDateString(initialPayment.paid_date)
       : null,
   );
+  const [paymentSplits, setPaymentSplits] = useState(
+    getPaymentSplits({ payment: initialPayment }),
+  );
   const invoiceRef = useRef<HTMLDivElement | null>(null);
   const isCreatingRef = useRef(false);
   const [companyLogo, setCompanyLogo] = useState<string | null>(null);
-  const [companyName, setCompanyName] = useState<string>(initialCompanyName || "");
+  const [companyName, setCompanyName] = useState<string>(capitalizeShopName(initialCompanyName || ""));
   const [companyAddress, setCompanyAddress] = useState<string>(initialCompanyAddress || "");
   const [companyPhone, setCompanyPhone] = useState<string>(initialCompanyPhone || "");
   const [companyEmail, setCompanyEmail] = useState<string>(initialCompanyEmail || "");
@@ -465,6 +473,7 @@ export function InvoicePreviewDialog({
       ? toHTMLDateString(initialPayment.paid_date)
       : null);
     setNoPaymentAtAll(initialPayment?.no_payment_at_all || false);
+    setPaymentSplits(getPaymentSplits({ payment: initialPayment }));
 
     // Also update payment seed
     setPaymentSeed({
@@ -511,7 +520,7 @@ export function InvoicePreviewDialog({
       if (cachedLogo) setCompanyLogo(cachedLogo);
       if (cachedSignature) setSignatureImage(cachedSignature);
       if (cachedAddress) setCompanyAddress(cachedAddress);
-      if (cachedName) setCompanyName(cachedName);
+      if (cachedName) setCompanyName(capitalizeShopName(cachedName));
       if (cachedPhone) setCompanyPhone(cachedPhone);
       if (cachedEmail) setCompanyEmail(cachedEmail);
 
@@ -536,7 +545,7 @@ export function InvoicePreviewDialog({
               companyLogo: payload.companyLogo || null,
               signatureImage: payload.signatureImage || null,
               companyAddress: payload.companyAddress || "",
-              companyName: payload.companyName || "",
+              companyName: capitalizeShopName(payload.companyName || ""),
               companyPhone: payload.companyPhone || "",
               companyEmail: payload.companyEmail || "",
             };
@@ -552,7 +561,7 @@ export function InvoicePreviewDialog({
       const logo = data.companyLogo || null;
       const sig = data.signatureImage || null;
       const addr = data.companyAddress || "";
-      const name = data.companyName || "";
+      const name = capitalizeShopName(data.companyName || "");
       const phone = data.companyPhone || "";
       const email = data.companyEmail || "";
 
@@ -560,7 +569,7 @@ export function InvoicePreviewDialog({
       setCompanyLogo(logo);
       setSignatureImage(sig);
       setCompanyAddress(addr || initialCompanyAddress || "");
-      setCompanyName(name || initialCompanyName || "");
+      setCompanyName(name || capitalizeShopName(initialCompanyName || ""));
       setCompanyPhone(phone || initialCompanyPhone || "");
       setCompanyEmail(email || initialCompanyEmail || "");
 
@@ -804,7 +813,7 @@ export function InvoicePreviewDialog({
     try {
       const setup = getPrintPageSetup(printFormat);
       const html = buildPrintHtml(
-        invoiceNo || "Invoice",
+        invoiceNo || "Sale Invoice",
         invoiceRef.current.outerHTML,
         printFormat,
       );
@@ -876,6 +885,22 @@ export function InvoicePreviewDialog({
                   noPaymentAtAll={noPaymentAtAll}
                   paidAmount={paidAmount}
                   paidDate={paidDate}
+                  paymentSplits={paymentSplits.map((split) => {
+                    const methodDoc = paymentMethods.find(
+                      (method: any) =>
+                        String(method.id || method._id) === String(split.method),
+                    );
+                    const methodName =
+                      methodDoc?.name ||
+                      methodDoc?.bank_name ||
+                      methodDoc?.bankName ||
+                      (split.method?.toLowerCase() === "cash"
+                        ? "Cash"
+                        : split.method?.toLowerCase() === "cheque"
+                          ? "Cheque"
+                          : split.method);
+                    return { ...split, methodName };
+                  })}
                   companyLogo={companyLogo}
                   signatureImage={signatureImage}
                   includeSignature={includeSignature}
@@ -922,7 +947,7 @@ export function InvoicePreviewDialog({
                       onClick={handlePrintInvoice}
                       variant="outline"
                       size="sm"
-                      className="w-full text-[11px] h-8"
+                      className="w-full text-xs sm:text-[11px] h-10 sm:h-8"
                       disabled={isPrinting || isCreatingOrder}
                     >
                       {isPrinting ? (
@@ -936,7 +961,7 @@ export function InvoicePreviewDialog({
                       onClick={handleDownloadPdf}
                       variant="default"
                       size="sm"
-                      className="w-full text-[11px] h-8"
+                      className="w-full text-xs sm:text-[11px] h-10 sm:h-8"
                       disabled={isDownloading || isCreatingOrder}
                     >
                       {isDownloading ? (
@@ -951,7 +976,7 @@ export function InvoicePreviewDialog({
                     onClick={onWhatsApp || handleDefaultWhatsApp}
                     variant="outline"
                     size="sm"
-                    className="w-full text-[11px] h-8 mt-2"
+                    className="w-full text-xs sm:text-[11px] h-10 sm:h-8 mt-2"
                     disabled={isSendingWhatsAppFinal || disableWhatsApp}
                   >
                     {isSendingWhatsAppFinal ? (
@@ -1027,7 +1052,7 @@ export function InvoicePreviewDialog({
                           onClick={handlePrintInvoice}
                           variant="outline"
                           size="sm"
-                          className="w-full text-[11px] h-8"
+                          className="w-full text-xs sm:text-[11px] h-10 sm:h-8"
                           disabled={isPrinting}
                         >
                           {isPrinting ? (
@@ -1041,7 +1066,7 @@ export function InvoicePreviewDialog({
                           onClick={handleDownloadPdf}
                           variant="outline"
                           size="sm"
-                          className="w-full text-[11px] h-8"
+                          className="w-full text-xs sm:text-[11px] h-10 sm:h-8"
                           disabled={isDownloading}
                         >
                           {isDownloading ? (
@@ -1056,7 +1081,7 @@ export function InvoicePreviewDialog({
                         onClick={onWhatsApp || handleDefaultWhatsApp}
                         variant="outline"
                         size="sm"
-                        className="w-full text-[11px] h-8 mt-2"
+                        className="w-full text-xs sm:text-[11px] h-10 sm:h-8 mt-2"
                         disabled={isSendingWhatsAppFinal || disableWhatsApp}
                       >
                         {isSendingWhatsAppFinal ? (
@@ -1106,6 +1131,7 @@ export function InvoicePreviewDialog({
           setPaidAmount(amount);
           setPaidDate(date);
           setNoPaymentAtAll(false);
+          setPaymentSplits([{ method, amount }]);
         }}
       />
     </React.Fragment>

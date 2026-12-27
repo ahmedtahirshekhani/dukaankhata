@@ -75,9 +75,9 @@
       ]
     },
     {
-      "name": "New Invoice",
-      "short_name": "Invoice",
-      "description": "Create New Invoice",
+      "name": "New Sale Invoice",
+      "short_name": "Sale Invoice",
+      "description": "Create New Sale Invoice",
       "url": "/en/admin/invoice",
       "icons": [
         {

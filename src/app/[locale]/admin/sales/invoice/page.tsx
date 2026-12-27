@@ -21,7 +21,7 @@ import {
 import { cn } from "@/lib/utils";
 import { safeDate } from "@/lib/date-utils";
 import { db } from "@/lib/db/offline-db";
-import { SyncEngine, hasCompletedInitialSync } from "@/lib/sync/sync-engine";
+import { SyncEngine } from "@/lib/sync/sync-engine";
 import { useOfflineOrders } from "@/lib/hooks/useOfflineData";
 import { updateOfflinePartyBalance } from "@/lib/ledger/offline-ledger";
 import { usePermissions } from "@/hooks/use-permissions";
@@ -74,17 +74,6 @@ export default function OrdersPage() {
   // Fetch reactive offline orders
   const offlineOrders = useOfflineOrders(tableState.debouncedSearchTerm, statusFilter) as Order[] | undefined;
   const isDexieLoading = offlineOrders === undefined;
-
-  // Track initial sync readiness
-  const [isSyncReady, setIsSyncReady] = useState(
-    () => hasCompletedInitialSync()
-  );
-
-  useEffect(() => {
-    const handleSyncComplete = () => setIsSyncReady(true);
-    window.addEventListener("initialSyncComplete", handleSyncComplete);
-    return () => window.removeEventListener("initialSyncComplete", handleSyncComplete);
-  }, []);
 
   // Sort and process data
   const processedOrders = useMemo(() => {
@@ -227,7 +216,7 @@ export default function OrdersPage() {
 
       setDeleteConfirmOpen(false);
       setOrderToDelete(null);
-      toast.success(t("orderDeletedSuccess") || "Invoice deleted successfully");
+      toast.success(t("orderDeletedSuccess") || "Sale Invoice deleted successfully");
     } catch (err) {
       console.error("Delete order error:", err);
       const errMsg = err instanceof Error ? err.message : "Failed to delete invoice";
@@ -261,7 +250,7 @@ export default function OrdersPage() {
   return (
     <div className="flex-1 space-y-4 w-full mx-auto animate-in fade-in duration-300">
       <PageHeader
-        title={t("title") || "Invoices"}
+        title={t("title") || "Sale Invoices"}
         description={t("pageDescription") || "Track and manage your invoices"}
         mobileActionsRows={1}
         actions={
@@ -278,7 +267,7 @@ export default function OrdersPage() {
 
       <div className="w-full flex flex-col">
         <DataTable
-          isLoading={isDexieLoading && !isSyncReady}
+          isLoading={isDexieLoading}
           sortConfig={tableState.sortConfig}
           onSort={tableState.onSort}
           columns={columns}
@@ -425,6 +414,7 @@ export default function OrdersPage() {
                   paid_amount: selectedInvoiceOrder.payment.paid_amount || 0,
                   paid_date: selectedInvoiceOrder.payment.paid_date || "",
                   no_payment_at_all: Boolean(selectedInvoiceOrder.payment.no_payment_at_all),
+                  splits: selectedInvoiceOrder.payment.splits,
                 }
               : null
           }

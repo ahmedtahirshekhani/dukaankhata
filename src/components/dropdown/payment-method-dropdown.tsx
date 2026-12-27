@@ -53,6 +53,7 @@ interface PaymentMethodDropdownProps {
   showAddButton?: boolean;
   allowAdd?: boolean;
   customMethods?: PaymentMethod[];
+  compact?: boolean;
 }
 
 const DEFAULT_METHODS: PaymentMethod[] = [
@@ -77,6 +78,7 @@ export const PaymentMethodDropdown = forwardRef<HTMLButtonElement, PaymentMethod
       showAddButton = true,
       allowAdd,
       customMethods,
+      compact = false,
     },
     ref
   ) => {
@@ -317,11 +319,6 @@ export const PaymentMethodDropdown = forwardRef<HTMLButtonElement, PaymentMethod
       setIsOpen(false);
     };
 
-    const truncateDetails = (details?: string) => {
-      if (!details) return "";
-      return details.length > 60 ? details.substring(0, 57) + "..." : details;
-    };
-
     // Add Button UI
     const AddButton = () => (
       <div
@@ -367,14 +364,22 @@ export const PaymentMethodDropdown = forwardRef<HTMLButtonElement, PaymentMethod
             open={isOpen}
             onOpenChange={handleOpenChange}
           >
-            <SelectTrigger className={className} ref={ref}>
+            <SelectTrigger
+              className={cn(
+                "h-auto min-h-10 sm:min-h-9 whitespace-normal text-sm text-foreground [&>span]:line-clamp-none [&>span]:whitespace-normal [&>span]:overflow-visible [&>span]:min-w-0",
+                className,
+              )}
+              ref={ref}
+            >
               <SelectValue placeholder={placeholder}>
                 {selectedMethod ? (
-                  <div className="flex flex-col items-start gap-0.5 py-0.5 text-left">
-                    <span className="font-medium leading-tight">{selectedMethod.name}</span>
+                  <div className="flex min-w-0 flex-col items-start gap-0.5 py-0.5 text-left">
+                    <span className="text-sm font-semibold leading-snug text-foreground whitespace-normal break-words">
+                      {selectedMethod.name}
+                    </span>
                     {selectedMethod.bankDetails ? (
-                      <span className="text-xs text-muted-foreground truncate max-w-[240px] sm:max-w-[300px]">
-                        {truncateDetails(selectedMethod.bankDetails)}
+                      <span className="max-w-full text-sm font-normal leading-snug text-slate-600 whitespace-normal break-words">
+                        {selectedMethod.bankDetails}
                       </span>
                     ) : null}
                   </div>
@@ -433,12 +438,15 @@ export const PaymentMethodDropdown = forwardRef<HTMLButtonElement, PaymentMethod
                   <SelectItem
                     key={String(method.id)}
                     value={String(method.id)}
+                    className="items-start py-2 text-foreground focus:bg-sky-50 focus:text-foreground data-[highlighted]:bg-sky-50 data-[highlighted]:text-foreground"
                   >
                     <div className="flex flex-col items-start gap-0.5 py-0.5">
-                      <span className="font-medium">{method.name}</span>
+                      <span className="text-sm font-semibold leading-snug text-foreground">
+                        {method.name}
+                      </span>
                       {method.bankDetails && (
-                        <span className="text-xs text-muted-foreground truncate max-w-[280px]">
-                          {truncateDetails(method.bankDetails)}
+                        <span className="max-w-full text-sm font-normal leading-snug text-slate-600 whitespace-normal break-words">
+                          {method.bankDetails}
                         </span>
                       )}
                     </div>

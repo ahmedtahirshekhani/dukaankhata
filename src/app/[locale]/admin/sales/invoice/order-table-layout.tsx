@@ -1,10 +1,10 @@
 import React from "react";
 import { ColumnDef } from "@/components/ui/data-table";
-import { TableRowActions, TableRowActionItem } from "@/components/ui/table-row-actions";
+import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { cn, formatCurrency, maskInvoiceNo } from "@/lib/utils";
 import { formatReadableDate } from "@/lib/date-utils";
-import { Eye } from "lucide-react";
+import { Eye, FilePenIcon, Trash2 } from "lucide-react";
 
 export type Order = {
   id: number | string;
@@ -50,6 +50,7 @@ export type Order = {
     paid_amount: number;
     paid_date: string;
     no_payment_at_all: boolean;
+    splits?: { method: string; amount: number }[];
   } | null;
   customer_notes?: string;
 };
@@ -93,7 +94,7 @@ export function useOrderTableLayout({
       },
       {
         id: "invoice_no",
-        header: t("invoiceNo") || "Invoice #",
+        header: t("invoiceNo") || "Sale Invoice #",
         accessorKey: "invoice_no",
         sortable: true,
         cell: (order) => (
@@ -178,33 +179,51 @@ export function useOrderTableLayout({
         id: "actions",
         header: <div className="text-right">{tCommon("actions")}</div>,
         className: "text-right",
-        cell: (order) => {
-          const extraActions: TableRowActionItem[] = [];
-
-          if (canView) {
-            extraActions.push({
-              label: t("showInvoice"),
-              icon: <Eye className="w-4 h-4" />,
-              onClick: () => {
-                setSelectedInvoiceOrder(order);
-                setInvoiceDialogOpen(true);
-              },
-            });
-          }
-
-          return (
-            <TableRowActions
-              align="right"
-              canEdit={canEdit}
-              canDelete={canDelete}
-              onEdit={() =>
-                router.push(`/${locale}/admin/sales/invoice/new?edit=${order.id}`)
-              }
-              onDelete={() => handleDeleteClick(order)}
-              extraActions={extraActions}
-            />
-          );
-        },
+        cell: (order) => (
+          <div className="flex items-center justify-end gap-1">
+            {canView && (
+              <Button
+                size="icon"
+                variant="ghost"
+                className="h-10 w-10 sm:h-8 sm:w-8 hover:text-primary hover:bg-primary/10"
+                onClick={() => {
+                  setSelectedInvoiceOrder(order);
+                  setInvoiceDialogOpen(true);
+                }}
+                title={t("showInvoice") || "Show Sale Invoice"}
+              >
+                <Eye className="w-4 h-4" />
+                <span className="sr-only">{t("showInvoice") || "Show Sale Invoice"}</span>
+              </Button>
+            )}
+            {canEdit && (
+              <Button
+                size="icon"
+                variant="ghost"
+                className="h-10 w-10 sm:h-8 sm:w-8 hover:text-primary hover:bg-primary/10"
+                onClick={() =>
+                  router.push(`/${locale}/admin/sales/invoice/new?edit=${order.id}`)
+                }
+                title={tCommon("edit") || "Edit"}
+              >
+                <FilePenIcon className="w-4 h-4" />
+                <span className="sr-only">{tCommon("edit") || "Edit"}</span>
+              </Button>
+            )}
+            {canDelete && (
+              <Button
+                size="icon"
+                variant="ghost"
+                className="h-10 w-10 sm:h-8 sm:w-8 text-red-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30"
+                onClick={() => handleDeleteClick(order)}
+                title={tCommon("delete") || "Delete"}
+              >
+                <Trash2 className="w-4 h-4" />
+                <span className="sr-only">{tCommon("delete") || "Delete"}</span>
+              </Button>
+            )}
+          </div>
+        ),
       },
     ],
     [
@@ -235,12 +254,12 @@ export function useOrderTableLayout({
             <div className="flex justify-between items-start gap-2">
               <div className="flex flex-col items-start gap-0.5 min-w-0">
                 <span className="text-[11px] text-muted-foreground">
-                  {t("invoiceNo") || "Invoice #"}
+                  {t("invoiceNo") || "Sale Invoice #"}
                 </span>
-                <h3 className="font-semibold text-sm truncate">
+                <h3 className="font-semibold text-sm break-words">
                   {maskInvoiceNo(order.invoice_no || `ORD-${order.id}`)}
                 </h3>
-                <span className="bg-muted text-[10px] text-muted-foreground px-1.5 py-0.5 rounded font-mono mt-0.5">
+                <span className="bg-muted text-[10px] text-muted-foreground px-1.5 py-0.5 rounded font-mono mt-0.5 break-all">
                   {order.invoice_no || `ORD-${order.id}`}
                 </span>
               </div>
@@ -252,7 +271,7 @@ export function useOrderTableLayout({
 
             <div className="pt-2 border-t border-border space-y-2 text-xs">
               <div className="flex justify-between items-center gap-2">
-                <p className="font-medium text-foreground truncate min-w-0">
+                <p className="font-medium text-foreground min-w-0 break-words">
                   <span className="text-muted-foreground">{t("customer") || "Party"}:</span>{" "}
                   <span className="font-semibold">{order.customer?.name || "-"}</span>
                 </p>

@@ -6,6 +6,7 @@ import { usePermissions } from "@/hooks/use-permissions";
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { SyncEngine } from "@/lib/sync/sync-engine";
+import { capitalizeShopName } from "@/lib/utils";
 
 import { Store, ChevronRight, CheckCircle, Building2, PlusCircle, Loader2, Settings } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -86,7 +87,7 @@ export function WorkspaceSwitcher({ sidebarMinimized, activeCompanyName, onClose
       const res = await fetch("/api/shops/create", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: newShopName })
+        body: JSON.stringify({ name: capitalizeShopName(newShopName) })
       });
       
       const data = await res.json();
@@ -116,7 +117,7 @@ export function WorkspaceSwitcher({ sidebarMinimized, activeCompanyName, onClose
     (w) => w.id === user.active_workspace_id
   );
 
-  const displayShopName = activeCompanyName || activeWorkspace?.name || "My Shop";
+  const displayShopName = capitalizeShopName(activeCompanyName || activeWorkspace?.name || "My Shop");
 
   return (
     <div className="mb-4 w-full">
@@ -196,7 +197,7 @@ export function WorkspaceSwitcher({ sidebarMinimized, activeCompanyName, onClose
                         isActive ? "font-bold text-primary" : ""
                       }`}
                     >
-                      {ws.name}
+                      {capitalizeShopName(ws.name)}
                     </span>
                     <span className="text-[10px] text-muted-foreground capitalize leading-tight">
                       {ws.type}
@@ -272,7 +273,7 @@ export function WorkspaceSwitcher({ sidebarMinimized, activeCompanyName, onClose
                 <Input
                   id="shopName"
                   value={newShopName}
-                  onChange={(e) => setNewShopName(e.target.value)}
+                  onChange={(e) => setNewShopName(capitalizeShopName(e.target.value))}
                   placeholder={t("shopNamePlaceholder")}
                   disabled={isSubmitting}
                   autoFocus

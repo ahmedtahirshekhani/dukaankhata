@@ -12,6 +12,12 @@ import {
 import { appendCustomerLedgerEntry } from "@/lib/ledger/customer-ledger";
 import { getTodayHTMLDate, parseSafeDate, toHTMLDateString } from "@/lib/date-utils";
 import { requirePermission } from "@/lib/auth/rbac";
+import {
+  assertOutgoingSplitBalances,
+  insertSplitCashTransactions,
+  resolveStoredDocumentPayment,
+  toStoredMethodId,
+} from "@/lib/payment-methods/resolve-document-payment";
 
 type SaleReturnItem = {
   id: string;
@@ -79,9 +85,14 @@ export async function GET(req: NextRequest) {
       matchQuery.customer_id = toObjectId(customerId);
     }
     if (paymentMethodId && paymentMethodId !== "all") {
-      matchQuery.payment_method_id = paymentMethodId === "cash" || paymentMethodId === "cheque" 
-        ? paymentMethodId 
+      const methodValue = paymentMethodId === "cash" || paymentMethodId === "cheque"
+        ? paymentMethodId
         : toObjectId(paymentMethodId);
+      matchQuery.$or = [
+        { payment_method_id: methodValue },
+        { "splits.method": paymentMethodId },
+        { "splits.method": methodValue },
+      ];
     }
     
     // Aggregation pipeline to include customer name for searching
@@ -153,6 +164,7 @@ export async function GET(req: NextRequest) {
         paymentAmount: item.payment_amount ?? item.total_amount ?? 0,
         paymentMethodId: item.payment_method_id?.toString() ?? "",
         paymentMethodName: pmName,
+        splits: Array.isArray(item.splits) ? item.splits : undefined,
         paymentRefNo: item.payment_ref_no ?? "",
         invoiceNo: item.invoice_no ?? "",
         invoiceDate: item.invoice_date ? toHTMLDateString(item.invoice_date) : "",
@@ -197,13 +209,22 @@ export async function POST(req: NextRequest) {
       typeof body?.totalAmount === "number"
         ? body.totalAmount
         : parseFloat(body?.totalAmount) || 0;
-    const paidAmount =
+    const paymentAmount = totalAmount;
+    const resolvedPayment = await resolveStoredDocumentPayment({
+      userId: user.id,
+      body,
+      requireAmount: false,
+    });
+    if (!resolvedPayment.ok) {
+      return NextResponse.json({ error: resolvedPayment.error }, { status: 400 });
+    }
+    const paidAmount = resolvedPayment.payment.amount || (
       typeof body?.paidAmount === "number"
         ? body.paidAmount
-        : parseFloat(body?.paidAmount) || 0;
-    const paymentAmount = totalAmount;
+        : parseFloat(body?.paidAmount) || 0
+    );
     const balanceDue = Number((paymentAmount - paidAmount).toFixed(2));
-    const paymentMethodId = body?.paymentMethodId ?? body?.payment_method_id ?? "";
+    const paymentMethodId = resolvedPayment.payment.method || body?.paymentMethodId || body?.payment_method_id || "";
     const paymentRefNo = (body?.paymentRefNo ?? body?.payment_ref_no ?? "")
       .toString()
       .trim();
@@ -250,20 +271,19 @@ export async function POST(req: NextRequest) {
     }
 
     if (paidAmount > 0) {
-      const pmId = paymentMethodId.toString();
-      const { getServerPaymentMethodBalance } = await import("@/lib/payment-methods/balance-check");
-      const serverBalance = await getServerPaymentMethodBalance({
+      const balanceCheck = await assertOutgoingSplitBalances({
         userId: user.id,
-        paymentMethodId: pmId,
+        splits: resolvedPayment.splits.length > 0
+          ? resolvedPayment.splits
+          : [{ method: paymentMethodId.toString(), amount: paidAmount }],
       });
-
-      if (paidAmount > serverBalance) {
+      if (!balanceCheck.ok) {
         return NextResponse.json(
           {
             error: "insufficient_balance",
-            message: `Insufficient balance in selected payment method. Available: Rs. ${serverBalance.toFixed(2)}, Required: Rs. ${paidAmount.toFixed(2)}`,
-            availableBalance: serverBalance,
-            requiredAmount: paidAmount,
+            message: balanceCheck.message,
+            availableBalance: balanceCheck.availableBalance,
+            requiredAmount: balanceCheck.requiredAmount,
           },
           { status: 400 }
         );
@@ -309,9 +329,8 @@ export async function POST(req: NextRequest) {
       paid_amount: paidAmount,
       balance_due: balanceDue,
       payment_amount: paymentAmount,
-      payment_method_id: isHardcodedMethod
-        ? paymentMethodId
-        : toObjectId(paymentMethodId),
+      payment_method_id: toStoredMethodId(paymentMethodId),
+      splits: resolvedPayment.payment.splits || [],
       payment_ref_no: paymentRefNo,
       invoice_no: invoiceNo,
       invoice_date: invoiceDate,
@@ -405,19 +424,16 @@ export async function POST(req: NextRequest) {
           },
         });
 
-        // Add transaction for cash leaving the business
-        const transactionsCollection = await getCollection(COLLECTIONS.TRANSACTIONS);
-        await transactionsCollection.insertOne({
-          user_id: toObjectId(user.id),
-          amount: paidAmount,
-          status: "completed",
-          category: "selling", // or refund
-          type: "expense", // Because cash is going out
+        await insertSplitCashTransactions({
+          userId: user.id,
+          orderId: insertedId,
+          splits: resolvedPayment.splits,
+          amountFallback: paidAmount,
+          methodFallback: paymentMethodId.toString(),
+          category: "selling",
+          type: "expense",
           description: `Refund for sale return #${returnNumber}`,
-          payment_date: date,
-          payment_method_id: isHardcodedMethod ? paymentMethodId : toObjectId(paymentMethodId),
-          order_id: insertedId,
-          created_at: now,
+          paymentDate: date,
         });
       } catch (err) {
         console.error("Error recording sale return payment:", err);

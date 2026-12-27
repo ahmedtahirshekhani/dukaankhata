@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import crypto from "crypto";
 import nodemailer from "nodemailer";
 import { getCollection, COLLECTIONS } from "@/lib/db/mongodb";
-import { getAppUrl } from "@/lib/utils";
+import { capitalizeShopName, getAppUrl } from "@/lib/utils";
 
 const APP_NAME = "Dukaan Khata";
 const APP_URL = process.env.APP_URL || "http://localhost:3000";
@@ -82,7 +82,7 @@ export async function POST(req: Request) {
     const body = await req.json();
     const email = String(body?.email || "").trim().toLowerCase();
     const name = String(body?.name || "").trim();
-    const companyName = String(body?.companyName || "").trim();
+    const companyName = capitalizeShopName(String(body?.companyName || "").trim());
     const phone = String(body?.phone || "").trim();
 
     if (!email || !name || !companyName || !phone) {

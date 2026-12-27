@@ -45,7 +45,7 @@ import {
 } from "lucide-react";
 import { useDebounce } from "@/hooks/use-debounce";
 import { exportReceivableSummaryToExcel } from "@/lib/excel";
-import { formatCurrency } from "@/lib/utils";
+import { capitalizeShopName, formatCurrency } from "@/lib/utils";
 import {
   ReceivableDebtorItem,
   ReceivableSummaryStats,
@@ -118,7 +118,7 @@ export default function ReceivableSummaryPage() {
         if (res.ok) {
           const data = await res.json();
           setBranding({
-            name: data.companyName || "",
+            name: capitalizeShopName(data.companyName || ""),
             address: data.companyAddress || "",
             phone: data.companyPhone || "",
             email: data.companyEmail || "",

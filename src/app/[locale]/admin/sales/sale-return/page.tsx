@@ -18,7 +18,7 @@ import { db } from "@/lib/db/offline-db";
 import { useOfflineProducts, useOfflineSaleReturns, useOfflineCustomers, useOfflinePaymentMethodsWithBalance } from "@/lib/hooks/useOfflineData";
 import { SyncEngine } from "@/lib/sync/sync-engine";
 import { useDebounce } from "@/hooks/use-debounce";
-import { formatCurrencyString, cn } from "@/lib/utils";
+import { formatCurrencyString } from "@/lib/utils";
 import {
   Table,
   TableBody,
@@ -56,7 +56,18 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { ErrorDialog } from "@/components/dialogs/error-dialog";
 import { PartyDropdown } from "@/components/dropdown/party-dropdown";
-import { PaymentMethodDropdown } from "@/components/dropdown/payment-method-dropdown";
+import {
+  InvoicePaymentLines,
+  createPaymentLine,
+  type InvoicePaymentLine,
+} from "@/components/invoice/invoice-payment-lines";
+import {
+  buildStoredDocumentPayment,
+  formatPaymentMethodNames,
+  getAmountPaidByMethod,
+  paymentLinesFromDocument,
+  paymentLinesToSplits,
+} from "@/lib/payment-methods/payment-splits";
 import { DatePicker } from "@/components/ui/date-picker";
 import { formatReadableDate, getTodayHTMLDate, safeDate, toHTMLDateString, toSafeISOString } from "@/lib/date-utils";
 import { usePermissions } from "@/hooks/use-permissions";
@@ -202,8 +213,9 @@ export default function SaleReturnPage() {
   const [formInvoiceDate, setFormInvoiceDate] = useState("");
   const [formInvoiceNo, setFormInvoiceNo] = useState("");
   const [formItems, setFormItems] = useState<ReturnItem[]>([createItem()]);
-  const [formPaidAmount, setFormPaidAmount] = useState("0");
-  const [formPaymentMethodId, setFormPaymentMethodId] = useState("");
+  const [paymentLines, setPaymentLines] = useState<InvoicePaymentLine[]>([
+    createPaymentLine(),
+  ]);
   const [formPaymentRefNo, setFormPaymentRefNo] = useState("");
 
   const lineTotals = useMemo(() => formItems.map((item) => getLineAmount(item)), [formItems]);
@@ -213,10 +225,15 @@ export default function SaleReturnPage() {
     [lineTotals],
   );
 
-  const paidAmount = useMemo(() => {
-    const numeric = parseNumericInput(formPaidAmount);
-    return Number(numeric.toFixed(2));
-  }, [formPaidAmount]);
+  const paymentSplits = useMemo(
+    () => paymentLinesToSplits(paymentLines),
+    [paymentLines],
+  );
+  const paidAmount = useMemo(
+    () => Number(paymentSplits.reduce((sum, split) => sum + split.amount, 0).toFixed(2)),
+    [paymentSplits],
+  );
+  const formPaymentMethodId = paymentLines[0]?.method || paymentSplits[0]?.method || "";
 
   const balanceDue = useMemo(
     () => Number((totalAmount - paidAmount).toFixed(2)),
@@ -292,19 +309,6 @@ export default function SaleReturnPage() {
     return Array.from(uniqueMap.values());
   }, [offlinePaymentMethods]);
 
-  const selectedMethodBalance = useMemo(() => {
-    if (!formPaymentMethodId) return null;
-    const found = paymentMethods.find((p: any) => p.id === formPaymentMethodId);
-    let bal = found ? (Number(found.currentBalance) || 0) : 0;
-    if (selectedId) {
-      const existing = (allOfflineTransactions || []).find((r: any) => r.id === selectedId);
-      const existingMethodId = existing?.paymentMethodId || existing?.payment_method_id;
-      if (existing && existingMethodId === formPaymentMethodId) {
-        bal += Number(existing.paidAmount ?? existing.paid_amount ?? 0);
-      }
-    }
-    return bal;
-  }, [formPaymentMethodId, paymentMethods, selectedId, allOfflineTransactions]);
 
   useEffect(() => {
     setCurrentPage(1);
@@ -317,8 +321,7 @@ export default function SaleReturnPage() {
     setFormInvoiceDate("");
     setFormInvoiceNo("");
     setFormItems([createItem()]);
-    setFormPaidAmount("0");
-    setFormPaymentMethodId("");
+    setPaymentLines([createPaymentLine()]);
     setFormPaymentRefNo("");
     setSelectedId(null);
   }, []);
@@ -411,16 +414,35 @@ export default function SaleReturnPage() {
       return false;
     }
 
-    if (paidAmount > 0 && selectedMethodBalance !== null && paidAmount > selectedMethodBalance) {
+    if (paidAmount > 0 && paymentSplits.some((split) => !split.method)) {
       setErrorDialog({
         open: true,
         title: t("validationError"),
-        message: t("insufficientBalance", {
-          available: selectedMethodBalance.toLocaleString("en-PK", { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
-          required: paidAmount.toLocaleString("en-PK", { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
-        }),
+        message: t("allFieldsRequired"),
       });
       return false;
+    }
+
+    const existing = selectedId
+      ? (allOfflineTransactions || []).find((r: any) => r.id === selectedId)
+      : null;
+    for (const split of paymentSplits) {
+      const found = paymentMethods.find((p: any) => p.id === split.method);
+      let available = found ? Number(found.currentBalance) || 0 : 0;
+      if (existing) {
+        available += getAmountPaidByMethod(existing, (method) => method === split.method);
+      }
+      if (split.amount > available) {
+        setErrorDialog({
+          open: true,
+          title: t("validationError"),
+          message: t("insufficientBalance", {
+            available: available.toLocaleString("en-PK", { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+            required: split.amount.toLocaleString("en-PK", { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+          }),
+        });
+        return false;
+      }
     }
 
     return true;
@@ -447,6 +469,7 @@ export default function SaleReturnPage() {
       totalAmount,
       paidAmount,
       paymentMethodId: formPaymentMethodId,
+      splits: buildStoredDocumentPayment({ splits: paymentSplits, amount: paidAmount, method: formPaymentMethodId }).splits,
       paymentRefNo: formPaymentRefNo.trim(),
     };
   };
@@ -474,7 +497,11 @@ export default function SaleReturnPage() {
         balance_due: balanceDue,
         balanceDue: balanceDue,
         customerName: customer?.name ?? "",
-        paymentMethodName: pm?.name ?? "",
+        paymentMethodName: formatPaymentMethodNames(
+          payload,
+          new Map(paymentMethods.map((p) => [p.id, p.name])),
+          pm?.name ?? "",
+        ),
         is_delete: 0,
         created_at: now,
         updated_at: now,
@@ -579,7 +606,11 @@ export default function SaleReturnPage() {
           balance_due: balanceDue,
           balanceDue: balanceDue,
           customerName: customer?.name ?? "",
-          paymentMethodName: pm?.name ?? "",
+          paymentMethodName: formatPaymentMethodNames(
+          payload,
+          new Map(paymentMethods.map((p) => [p.id, p.name])),
+          pm?.name ?? "",
+        ),
           created_at: existing.created_at || new Date().toISOString(),
           updated_at: new Date().toISOString()
         });
@@ -764,8 +795,11 @@ export default function SaleReturnPage() {
         }))
         : [createItem()],
     );
-    setFormPaidAmount(String(item.paidAmount ?? 0));
-    setFormPaymentMethodId(item.paymentMethodId);
+    setPaymentLines(
+      paymentLinesFromDocument(item).map((line) =>
+        createPaymentLine({ method: line.method, amount: line.amount }),
+      ),
+    );
     setFormPaymentRefNo(item.paymentRefNo || "");
     setShowEditDialog(true);
   };
@@ -800,29 +834,11 @@ export default function SaleReturnPage() {
         </div>
         <div className="space-y-2">
           <Label>{t("paymentMethod")}</Label>
-          <PaymentMethodDropdown
-            value={formPaymentMethodId}
-            onValueChange={(id) => setFormPaymentMethodId(id)}
-            placeholder={t("selectPaymentMethod")}
-            enableSearch={true}
-            searchPlaceholder={tCommon("searchPaymentMethods")}
-            noResultsText={t("noPaymentMethodsFound")}
-            addButtonPosition="bottom"
-            // includeDefaultMethods={true}
+          <InvoicePaymentLines
+            lines={paymentLines}
+            onChange={setPaymentLines}
+            total={totalAmount}
           />
-          {selectedMethodBalance !== null && (
-            <div className="text-xs flex items-center justify-between pt-1 px-1">
-              <span className="text-muted-foreground">{t("availableBalance") || "Available Balance"}:</span>
-              <span className={cn(
-                "font-mono font-bold",
-                (selectedMethodBalance >= paidAmount)
-                  ? "text-emerald-600 dark:text-emerald-400"
-                  : "text-rose-600 dark:text-rose-400"
-              )}>
-                Rs. {selectedMethodBalance.toLocaleString("en-PK", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-              </span>
-            </div>
-          )}
         </div>
         <div className="space-y-2">
           <Label>{t("invoiceDate")}</Label>
@@ -986,13 +1002,7 @@ export default function SaleReturnPage() {
         </div>
         <div className="space-y-1.5">
           <Label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">{t("paidAmount")}</Label>
-          <NumericInput
-            min="0"
-            value={formPaidAmount}
-            onChange={(e) => setFormPaidAmount(e.target.value)}
-            className="h-10 text-lg font-semibold"
-            placeholder="0"
-          />
+          <div className="text-xl font-bold text-primary">{formatCurrencyString(paidAmount)}</div>
         </div>
         <div className="space-y-1.5">
           <Label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">{t("balanceDue")}</Label>

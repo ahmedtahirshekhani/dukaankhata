@@ -31,7 +31,7 @@ import {
 } from "lucide-react";
 import { exportItemWiseSalesToExcel } from "@/lib/excel";
 import { formatReadableDate, toHTMLDateString } from "@/lib/date-utils";
-import { formatCurrency } from "@/lib/utils";
+import { capitalizeShopName, formatCurrency } from "@/lib/utils";
 import { ItemSaleRecord, ItemWiseSaleSummary } from "@/types/item-wise-sales";
 import { ReportPdfHeader, ReportPdfKpi, ReportPdfMetaItem } from "@/components/reports/report-pdf-header";
 import { ReportPdfModal } from "@/components/reports/report-pdf-modal";
@@ -110,7 +110,7 @@ export default function ItemWiseSaleReportPage() {
         if (res.ok) {
           const data = await res.json();
           setBranding({
-            name: data.companyName || "",
+            name: capitalizeShopName(data.companyName || ""),
             address: data.companyAddress || "",
             phone: data.companyPhone || "",
             email: data.companyEmail || "",

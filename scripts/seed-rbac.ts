@@ -6,7 +6,7 @@ import { getCollection, COLLECTIONS } from '../src/lib/db/mongodb';
 const BASE_MODULES = [
   { code: 'customers', name: 'Customers & Parties' },
   { code: 'products', name: 'Products & Inventory' },
-  { code: 'sales', name: 'Sales & Invoices' },
+  { code: 'sales', name: 'Sales & Sale Invoices' },
   { code: 'purchase', name: 'Purchases & Bills' },
   { code: 'expenses', name: 'Expenses' },
   { code: 'reports', name: 'Reports' },
