@@ -17,6 +17,7 @@ import { ProductDialog } from "@/components/dialogs/product-dialog";
 import { useDebounce } from "@/hooks/use-debounce";
 import { useOfflineProducts } from "@/lib/hooks/useOfflineData";
 import { usePermissions } from "@/hooks/use-permissions";
+import { cn } from "@/lib/utils";
 
 import { Product } from "@/types/product";
 
@@ -125,6 +126,22 @@ export const ProductDropdown = forwardRef<HTMLButtonElement, ProductDropdownProp
     
     const hasMore = products.length < offlineProducts.length;
 
+    const selectedProduct = useMemo(() => {
+      if (!value) return undefined;
+      const stringValue = String(value);
+      return (
+        products.find((p) => getProductId(p) === stringValue) ||
+        offlineProducts.find((p) => getProductId(p) === stringValue) ||
+        (optimisticProduct && getProductId(optimisticProduct) === stringValue
+          ? optimisticProduct
+          : undefined)
+      );
+    }, [value, products, offlineProducts, optimisticProduct]);
+
+    const selectedLabel =
+      selectedProduct?.name ||
+      (typeof placeholder === "string" ? placeholder : "");
+
     const handleScroll = (e: React.UIEvent<HTMLDivElement>) => {
       const target = e.currentTarget;
       if (target.scrollHeight - target.scrollTop <= target.clientHeight + 20) {
@@ -221,8 +238,20 @@ export const ProductDropdown = forwardRef<HTMLButtonElement, ProductDropdownProp
             open={isOpen}
             onOpenChange={handleOpenChange}
           >
-            <SelectTrigger className={className} ref={ref}>
-              <SelectValue placeholder={placeholder} />
+            <SelectTrigger
+              className={cn(
+                "overflow-hidden [&>span]:line-clamp-none [&>span]:block [&>span]:min-w-0 [&>span]:truncate [&>span]:whitespace-nowrap",
+                className,
+              )}
+              ref={ref}
+            >
+              <SelectValue placeholder={placeholder}>
+                {value && selectedLabel ? (
+                  <span className="block min-w-0 truncate whitespace-nowrap text-left">
+                    {selectedLabel}
+                  </span>
+                ) : undefined}
+              </SelectValue>
             </SelectTrigger>
             <SelectContent 
             position="popper" 

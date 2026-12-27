@@ -1402,8 +1402,8 @@ export default function NewInvoicePage() {
                   <span className="text-primary font-bold text-base">Rs. {Math.floor(finalTotal)}</span>
                 </div>
 
-                <div className="space-y-2 pt-3">
-                  <div className="flex flex-col gap-2">
+                <div className="space-y-1.5 pt-2">
+                  <div className="flex flex-col gap-1.5">
                     <span className="text-sm sm:text-xs text-gray-600 font-medium">{t("paymentMethod")}</span>
                     <div className="w-full">
                       <InvoicePaymentLines
@@ -1495,16 +1495,6 @@ export default function NewInvoicePage() {
                     </div>
                   </>
                 )}
-              </div>
-
-              <div className="mt-3 bg-blue-50/50 p-3 rounded-xl border border-blue-100">
-                <div className="flex items-center gap-3 mb-3 text-primary font-semibold">
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2v1"/><path d="M12 7v1"/><path d="M12 12v1"/><path d="M12 17v1"/><path d="M4 12h1"/><path d="M9 12h1"/><path d="M14 12h1"/><path d="M19 12h1"/><path d="M6 7l1 1"/><path d="M9 10l1 1"/><path d="M14 15l1 1"/><path d="M17 18l1 1"/><path d="M6 17l1-1"/><path d="M9 14l1-1"/><path d="M14 9l1-1"/><path d="M17 6l1-1"/></svg>
-                  {t("asaanTip") || "Asaan Tip"}
-                </div>
-                <p className="text-xs text-gray-600 leading-relaxed">
-                  {t("asaanTipText") || "Pehle Customer select karein, phir items add karein aur Add Sale par click karein."}
-                </p>
               </div>
             </CardContent>
           </Card>

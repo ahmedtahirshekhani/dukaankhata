@@ -933,11 +933,11 @@ function AddPurchaseBillPageInner() {
                   </div>
 
                   <div className="space-y-2 pt-3">
-                    <div className="flex justify-between items-start gap-3">
-                      <span className="text-xs text-gray-600 font-medium w-1/3 pt-2">
+                    <div className="flex flex-col gap-1.5 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
+                      <span className="text-xs text-gray-600 font-medium sm:w-1/3 sm:pt-2">
                         {t("paymentMethod") || "Payment Method"}
                       </span>
-                      <div className="w-2/3">
+                      <div className="w-full sm:w-2/3">
                         <InvoicePaymentLines
                           lines={paymentLines}
                           onChange={setPaymentLines}

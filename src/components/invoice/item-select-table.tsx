@@ -122,7 +122,7 @@ export function ItemSelectTable({
                     placeholder={product.name}
                     enableSearch={true}
                     searchPlaceholder={tCommon("searchProduct") || "Search product..."}
-                    className="w-full h-7 text-xs"
+                    className="w-full h-7 min-h-7 max-h-7 py-0 text-xs"
                   />
                 </TableCell>
                 <TableCell className="py-1">
@@ -260,7 +260,7 @@ export function ItemSelectTable({
             }
             enableSearch={true}
             searchPlaceholder={tCommon("searchProduct") || "Search product..."}
-            className="h-8 text-xs"
+            className="h-8 min-h-8 max-h-8 py-0 text-xs"
           />
         </div>
       </div>
@@ -283,7 +283,7 @@ export function ItemSelectTable({
                     placeholder={product.name}
                     enableSearch={true}
                     searchPlaceholder={tCommon("searchProduct") || "Search product..."}
-                    className="w-full h-10 text-sm"
+                    className="w-full h-10 min-h-10 max-h-10 py-0 text-sm"
                   />
                   {product.description && product.description !== product.name && (
                     <p className="text-xs text-muted-foreground mt-1 px-1 leading-tight">
@@ -482,7 +482,7 @@ export function ItemSelectTable({
             }
             enableSearch={true}
             searchPlaceholder={tCommon("searchProduct") || "Search product..."}
-            className="h-11 text-sm"
+            className="h-11 min-h-11 max-h-11 py-0 text-sm"
           />
         </div>
       </div>

@@ -80,15 +80,17 @@ export function InvoicePaymentLines({
   };
 
   return (
-    <div className="space-y-2">
+    <div className="space-y-1.5">
       {lines.map((line, index) => (
-        <div key={line.key} className="flex items-start gap-2">
+        <div key={line.key} className="flex items-stretch gap-1.5">
           <div className="min-w-0 flex-1">
             <PaymentMethodDropdown
               value={line.method}
               onValueChange={(value) => updateLine(line.key, { method: value })}
               placeholder="Cash in Hand"
               defaultToCash={index === 0}
+              compact
+              className="h-10 min-h-10 sm:h-9 sm:min-h-9"
             />
           </div>
 
@@ -124,7 +126,7 @@ export function InvoicePaymentLines({
               updateLine(line.key, { amount: clamped });
             }}
             placeholder="0"
-            className="w-20 sm:w-24 h-10 sm:h-8 text-sm sm:text-xs font-semibold shrink-0"
+            className="h-10 w-[4.75rem] shrink-0 px-2 text-center text-xs font-semibold sm:h-9 sm:w-20"
           />
 
           {isSplit && (
@@ -132,7 +134,7 @@ export function InvoicePaymentLines({
               type="button"
               variant="ghost"
               size="icon"
-              className="h-10 w-10 sm:h-8 sm:w-8 shrink-0 text-gray-500"
+              className="h-10 w-10 shrink-0 text-gray-500 sm:h-9 sm:w-9"
               onClick={() => removeLine(line.key)}
               aria-label={t("removePaymentMethod")}
             >
@@ -146,10 +148,10 @@ export function InvoicePaymentLines({
         type="button"
         variant="ghost"
         size="sm"
-        className="h-10 sm:h-8 px-2 text-sm sm:text-xs text-primary"
+        className="h-8 px-1.5 text-xs text-primary"
         onClick={addLine}
       >
-        <Plus className="h-3.5 w-3.5 mr-1" />
+        <Plus className="mr-1 h-3.5 w-3.5" />
         {t("addAnotherPaymentMethod")}
       </Button>
     </div>
