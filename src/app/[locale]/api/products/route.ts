@@ -78,9 +78,15 @@ export async function POST(request: Request) {
   const now = new Date();
   const createdAt = newProduct.created_at ? parseSafeOpeningDate(newProduct.created_at) : parseSafeOpeningDate(now);
 
+  const initQty = Number(newProduct.initial_quantity ?? newProduct.opening_stock ?? newProduct.quantity ?? newProduct.in_stock) || 0;
+  const initCost = Number(newProduct.initial_cost ?? newProduct.cost_price ?? newProduct.purchase_price) || 0;
+
   const productsCollection = await getCollection(COLLECTIONS.PRODUCTS);
   const result = await productsCollection.insertOne({
     ...newProduct,
+    initial_quantity: initQty,
+    opening_stock: initQty,
+    initial_cost: initCost,
     user_id: toObjectId(user.id),
     created_at: createdAt,
     updated_at: now,
@@ -91,8 +97,6 @@ export async function POST(request: Request) {
   }
 
   // Create opening stock batch if initial quantity is present
-  const initQty = Number(newProduct.quantity || newProduct.in_stock) || 0;
-  const initCost = Number(newProduct.cost_price || newProduct.purchase_price) || 0;
   if (initQty > 0) {
     try {
       const batchesCollection = await getCollection(COLLECTIONS.INVENTORY_BATCHES);
