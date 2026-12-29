@@ -34,6 +34,12 @@ import { ConfirmDialog } from "@/components/dialogs/confirm-dialog";
 import { ErrorDialog } from "@/components/dialogs/error-dialog";
 import { PartyDropdown } from "@/components/dropdown/party-dropdown";
 import { calculateLineTotal } from "@/lib/invoice/calculations";
+import {
+  EMPTY_SOCIAL_PROFILES,
+  parseSocialProfiles,
+  socialProfilesStorageKey,
+  type SocialProfiles,
+} from "@/lib/invoice/social-profiles";
 import { XIcon, Loader2Icon, ArrowLeftIcon } from "lucide-react";
 import {
   InvoicePaymentLines,
@@ -153,6 +159,13 @@ export default function NewInvoicePage() {
   } | null>(null);
   const [isSendingWhatsApp, setIsSendingWhatsApp] = useState(false);
   const invoiceShareRef = useRef<HTMLDivElement | null>(null);
+  const [shareCompanyLogo, setShareCompanyLogo] = useState<string | null>(null);
+  const [shareCompanyAddress, setShareCompanyAddress] = useState("");
+  const [shareCompanyPhone, setShareCompanyPhone] = useState("");
+  const [shareCompanyEmail, setShareCompanyEmail] = useState("");
+  const [shareSocialProfiles, setShareSocialProfiles] = useState<SocialProfiles>({
+    ...EMPTY_SOCIAL_PROFILES,
+  });
 
   const [paymentLines, setPaymentLines] = useState<InvoicePaymentLine[]>([
     createPaymentLine({ key: "pay_1" }),
@@ -319,6 +332,52 @@ export default function NewInvoicePage() {
       prev === "" ? t("thanksForYourBusiness") : prev,
     );
   }, [t]);
+
+  useEffect(() => {
+    const loadShareBranding = async () => {
+      try {
+        const tenantInfo =
+          typeof window !== "undefined" ? localStorage.getItem("tenant_info") : null;
+        const wsId = tenantInfo
+          ? JSON.parse(tenantInfo).userId
+          : (session?.user as any)?.id || "";
+
+        if (typeof window !== "undefined") {
+          setShareCompanyLogo(localStorage.getItem(`companyLogo_${wsId}`));
+          setShareCompanyAddress(localStorage.getItem(`companyAddress_${wsId}`) || "");
+          setShareCompanyPhone(localStorage.getItem(`companyPhone_${wsId}`) || "");
+          setShareCompanyEmail(localStorage.getItem(`companyEmail_${wsId}`) || "");
+          setShareSocialProfiles(
+            parseSocialProfiles(localStorage.getItem(socialProfilesStorageKey(wsId))),
+          );
+        }
+
+        const res = await fetch(`/${locale}/api/configuration/assets`);
+        if (!res.ok) return;
+        const data = await res.json();
+        const socialProfiles = parseSocialProfiles(data.socialProfiles);
+        setShareCompanyLogo(data.companyLogo || null);
+        setShareCompanyAddress(data.companyAddress || "");
+        setShareCompanyPhone(data.companyPhone || "");
+        setShareCompanyEmail(data.companyEmail || "");
+        setShareSocialProfiles(socialProfiles);
+        if (typeof window !== "undefined") {
+          localStorage.setItem(
+            socialProfilesStorageKey(wsId),
+            JSON.stringify(socialProfiles),
+          );
+        }
+      } catch (err) {
+        console.error("Failed to load invoice share branding", err);
+      }
+    };
+
+    loadShareBranding();
+    window.addEventListener("companyDetailsUpdated", loadShareBranding);
+    return () => {
+      window.removeEventListener("companyDetailsUpdated", loadShareBranding);
+    };
+  }, [locale, session]);
 
   const generateInvoiceNo = () => {
     setInvoiceNo(generateReferenceNumber("INV"));
@@ -1603,6 +1662,11 @@ export default function NewInvoicePage() {
               };
             })}
             companyName={createdOrderShareData.companyName}
+            companyLogo={shareCompanyLogo}
+            companyAddress={shareCompanyAddress}
+            companyPhone={shareCompanyPhone}
+            companyEmail={shareCompanyEmail}
+            socialProfiles={shareSocialProfiles}
             customerNotes={createdOrderShareData.customerNotes}
           />
         </div>

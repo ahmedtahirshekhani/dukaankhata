@@ -30,6 +30,13 @@ import { PageHeader } from "@/components/layout/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { capitalizeShopName, cn } from "@/lib/utils";
+import {
+  EMPTY_SOCIAL_PROFILES,
+  hasFilledSocialProfiles,
+  parseSocialProfiles,
+  socialProfilesStorageKey,
+  type SocialProfiles,
+} from "@/lib/invoice/social-profiles";
 
 export default function ConfigurationPage({
   params,
@@ -57,6 +64,9 @@ export default function ConfigurationPage({
   const [companyEmail, setCompanyEmail] = useState("");
   const [companyLogo, setCompanyLogo] = useState<string | null>(null);
   const [signatureImage, setSignatureImage] = useState<string | null>(null);
+  const [socialProfiles, setSocialProfiles] = useState<SocialProfiles>({
+    ...EMPTY_SOCIAL_PROFILES,
+  });
   const [message, setMessage] = useState("");
   const [logoError, setLogoError] = useState("");
   const [signatureError, setSignatureError] = useState("");
@@ -114,6 +124,9 @@ export default function ConfigurationPage({
           setCompanyEmail(localStorage.getItem(`companyEmail_${wsId}`) || "");
           setCompanyLogo(localStorage.getItem(`companyLogo_${wsId}`) || null);
           setSignatureImage(localStorage.getItem(`invoiceSignature_${wsId}`) || null);
+          setSocialProfiles(
+            parseSocialProfiles(localStorage.getItem(socialProfilesStorageKey(wsId))),
+          );
         }
 
         try {
@@ -136,6 +149,16 @@ export default function ConfigurationPage({
             setCompanyEmail(savedCompanyEmail as string);
             setCompanyLogo(data.companyLogo || localStorage.getItem(`companyLogo_${wsId}`) || null);
             setSignatureImage(data.signatureImage || localStorage.getItem(`invoiceSignature_${wsId}`) || null);
+            const savedSocialProfiles = parseSocialProfiles(
+              data.socialProfiles || localStorage.getItem(socialProfilesStorageKey(wsId)),
+            );
+            setSocialProfiles(savedSocialProfiles);
+            if (wsId) {
+              localStorage.setItem(
+                socialProfilesStorageKey(wsId),
+                JSON.stringify(savedSocialProfiles),
+              );
+            }
           }
 
             if (configRes.ok) {
@@ -318,6 +341,7 @@ export default function ConfigurationPage({
         localStorage.removeItem(`companyEmail_${wsId}`);
         localStorage.removeItem(`companyLogo_${wsId}`);
         localStorage.removeItem(`invoiceSignature_${wsId}`);
+        localStorage.removeItem(socialProfilesStorageKey(wsId));
       }
 
       // If user has other remaining workspaces, switch to the next one
@@ -375,6 +399,19 @@ export default function ConfigurationPage({
     setSignatureImage(url);
   };
 
+  const updateSocialField = (
+    field: keyof Omit<SocialProfiles, "showOnInvoice">,
+    value: string,
+  ) => {
+    setSocialProfiles((prev) => {
+      const next = { ...prev, [field]: value };
+      if (!hasFilledSocialProfiles(next)) {
+        next.showOnInvoice = false;
+      }
+      return next;
+    });
+  };
+
   const handleSave = async () => {
     setIsSaving(true);
     setMessage("");
@@ -415,6 +452,12 @@ export default function ConfigurationPage({
       } else {
         localStorage.removeItem(`invoiceSignature_${wsId}`);
       }
+      const normalizedSocialProfiles = parseSocialProfiles(socialProfiles);
+      setSocialProfiles(normalizedSocialProfiles);
+      localStorage.setItem(
+        socialProfilesStorageKey(wsId),
+        JSON.stringify(normalizedSocialProfiles),
+      );
 
       // Queue the sync operations
       const { db } = await import('@/lib/db/offline-db');
@@ -424,7 +467,7 @@ export default function ConfigurationPage({
         collection: 'configurations', // Using a generic collection name for UI purposes
         method: 'POST',
         url: `/${params.locale}/api/configuration/assets`,
-        data: { companyName: formattedCompanyName, companyAddress, companyPhone, companyEmail, companyLogo, signatureImage },
+        data: { companyName: formattedCompanyName, companyAddress, companyPhone, companyEmail, companyLogo, signatureImage, socialProfiles: normalizedSocialProfiles },
         status: 'pending',
         timestamp: new Date().toISOString()
       });
@@ -434,7 +477,7 @@ export default function ConfigurationPage({
       // Dispatch custom event to update UI across all components
       window.dispatchEvent(
         new CustomEvent("companyDetailsUpdated", {
-          detail: { companyName: formattedCompanyName, companyAddress, companyPhone, companyEmail, companyLogo, signatureImage },
+          detail: { companyName: formattedCompanyName, companyAddress, companyPhone, companyEmail, companyLogo, signatureImage, socialProfiles: normalizedSocialProfiles },
         }),
       );
       window.dispatchEvent(
@@ -874,22 +917,125 @@ export default function ConfigurationPage({
                         </div>
                       </div>
 
-                      {canEditConfig && (
-                        <div className="mt-6 flex justify-end">
-                          <Button onClick={handleSave} disabled={isSaving} className="font-semibold px-6">
-                            {isSaving ? (
-                              <>
-                                <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                                {t("saving")}
-                              </>
-                            ) : (
-                              t("saveDetails")
-                            )}
-                          </Button>
-                        </div>
-                      )}
                     </CardContent>
                   </Card>
+
+                  <Card className="border-border shadow-xs">
+                    <CardHeader className="pb-3.5">
+                      <CardTitle className="text-base sm:text-lg">{t("socialProfilesTitle")}</CardTitle>
+                      <CardDescription className="text-xs mt-0.5">
+                        {t("socialProfilesDescription")}
+                      </CardDescription>
+                    </CardHeader>
+                    <CardContent>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                        <div className="space-y-1.5">
+                          <Label htmlFor="social-facebook" className="text-xs font-semibold">{t("facebookHandle")}</Label>
+                          <Input
+                            id="social-facebook"
+                            type="text"
+                            placeholder={t("enterFacebookHandle")}
+                            value={socialProfiles.facebook}
+                            onChange={(e) => updateSocialField("facebook", e.target.value)}
+                            className="h-10 text-sm"
+                            disabled={!canEditConfig || isSaving}
+                          />
+                        </div>
+                        <div className="space-y-1.5">
+                          <Label htmlFor="social-instagram" className="text-xs font-semibold">{t("instagramHandle")}</Label>
+                          <Input
+                            id="social-instagram"
+                            type="text"
+                            placeholder={t("enterInstagramHandle")}
+                            value={socialProfiles.instagram}
+                            onChange={(e) => updateSocialField("instagram", e.target.value)}
+                            className="h-10 text-sm"
+                            disabled={!canEditConfig || isSaving}
+                          />
+                        </div>
+                        <div className="space-y-1.5">
+                          <Label htmlFor="social-tiktok" className="text-xs font-semibold">{t("tiktokHandle")}</Label>
+                          <Input
+                            id="social-tiktok"
+                            type="text"
+                            placeholder={t("enterTiktokHandle")}
+                            value={socialProfiles.tiktok}
+                            onChange={(e) => updateSocialField("tiktok", e.target.value)}
+                            className="h-10 text-sm"
+                            disabled={!canEditConfig || isSaving}
+                          />
+                        </div>
+                        <div className="space-y-1.5">
+                          <Label htmlFor="social-linkedin" className="text-xs font-semibold">{t("linkedinHandle")}</Label>
+                          <Input
+                            id="social-linkedin"
+                            type="text"
+                            placeholder={t("enterLinkedinHandle")}
+                            value={socialProfiles.linkedin}
+                            onChange={(e) => updateSocialField("linkedin", e.target.value)}
+                            className="h-10 text-sm"
+                            disabled={!canEditConfig || isSaving}
+                          />
+                        </div>
+                        <div className="space-y-1.5">
+                          <Label htmlFor="social-whatsapp-1" className="text-xs font-semibold">{t("whatsappNumber1")}</Label>
+                          <Input
+                            id="social-whatsapp-1"
+                            type="text"
+                            placeholder={t("enterWhatsappNumber")}
+                            value={socialProfiles.whatsapp1}
+                            onChange={(e) => updateSocialField("whatsapp1", e.target.value)}
+                            className="h-10 text-sm"
+                            disabled={!canEditConfig || isSaving}
+                          />
+                        </div>
+                        <div className="space-y-1.5">
+                          <Label htmlFor="social-whatsapp-2" className="text-xs font-semibold">{t("whatsappNumber2")}</Label>
+                          <Input
+                            id="social-whatsapp-2"
+                            type="text"
+                            placeholder={t("enterWhatsappNumber")}
+                            value={socialProfiles.whatsapp2}
+                            onChange={(e) => updateSocialField("whatsapp2", e.target.value)}
+                            className="h-10 text-sm"
+                            disabled={!canEditConfig || isSaving}
+                          />
+                        </div>
+                      </div>
+
+                      <div className="mt-4 flex items-center justify-between p-3.5 bg-muted/30 border border-border rounded-xl">
+                        <div className="space-y-0.5 pr-2">
+                          <Label className="text-xs sm:text-sm font-semibold">{t("showSocialOnInvoice")}</Label>
+                          <p className="text-[11px] text-muted-foreground">{t("showSocialOnInvoiceDesc")}</p>
+                        </div>
+                        <Switch
+                          checked={socialProfiles.showOnInvoice}
+                          disabled={!canEditConfig || isSaving || !hasFilledSocialProfiles(socialProfiles)}
+                          onCheckedChange={(checked) =>
+                            setSocialProfiles((prev) => ({
+                              ...prev,
+                              showOnInvoice: checked && hasFilledSocialProfiles(prev),
+                            }))
+                          }
+                        />
+                      </div>
+                    </CardContent>
+                  </Card>
+
+                  {canEditConfig && (
+                    <div className="flex justify-end">
+                      <Button onClick={handleSave} disabled={isSaving} className="font-semibold px-6">
+                        {isSaving ? (
+                          <>
+                            <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                            {t("saving")}
+                          </>
+                        ) : (
+                          t("saveDetails")
+                        )}
+                      </Button>
+                    </div>
+                  )}
                 </div>
               )}
 

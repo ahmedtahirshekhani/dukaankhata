@@ -3,6 +3,7 @@ import { auth } from "@/auth";
 import { getCollection, COLLECTIONS, toObjectId, setLastUpdated } from "@/lib/db/mongodb";
 import { requirePermission } from "@/lib/auth/rbac";
 import { capitalizeShopName } from "@/lib/utils";
+import { parseSocialProfiles } from "@/lib/invoice/social-profiles";
 
 export async function GET() {
   try {
@@ -18,7 +19,7 @@ export async function GET() {
     const shopId = (session.user as any).id as string;
     const shop = await shops.findOne(
       { _id: toObjectId(shopId) },
-      { projection: { name: 1, company_logo: 1, signature_image: 1, company_address: 1, company_phone: 1, company_email: 1 } },
+      { projection: { name: 1, company_logo: 1, signature_image: 1, company_address: 1, company_phone: 1, company_email: 1, social_profiles: 1 } },
     );
     
     return NextResponse.json({
@@ -29,6 +30,7 @@ export async function GET() {
       companyEmail: shop?.company_email || null,
       companyLogo: shop?.company_logo || null,
       signatureImage: shop?.signature_image || null,
+      socialProfiles: parseSocialProfiles(shop?.social_profiles),
     });
   } catch (err: any) {
     console.error("config assets GET error", err?.message || err);
@@ -47,7 +49,7 @@ export async function POST(req: NextRequest) {
     if (!authCheck.allowed) return authCheck.response!;
 
     const body = await req.json();
-    const { companyName, companyAddress, companyPhone, companyEmail, companyLogo, signatureImage } = body || {};
+    const { companyName, companyAddress, companyPhone, companyEmail, companyLogo, signatureImage, socialProfiles } = body || {};
 
     const additionalUpdate: Record<string, any> = {};
     if (typeof companyName === "string") additionalUpdate.name = capitalizeShopName(companyName.trim());
@@ -56,6 +58,9 @@ export async function POST(req: NextRequest) {
     if (typeof companyEmail === "string") additionalUpdate.company_email = companyEmail.trim();
     if (typeof companyLogo === "string") additionalUpdate.company_logo = companyLogo;
     if (typeof signatureImage === "string") additionalUpdate.signature_image = signatureImage;
+    if (socialProfiles && typeof socialProfiles === "object") {
+      additionalUpdate.social_profiles = parseSocialProfiles(socialProfiles);
+    }
 
     const shops = await getCollection(COLLECTIONS.SHOPS);
     const shopId = (session.user as any).id as string;
