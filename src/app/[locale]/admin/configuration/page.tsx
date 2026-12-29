@@ -966,6 +966,18 @@ export default function ConfigurationPage({
                           />
                         </div>
                         <div className="space-y-1.5">
+                          <Label htmlFor="social-youtube" className="text-xs font-semibold">{t("youtubeHandle")}</Label>
+                          <Input
+                            id="social-youtube"
+                            type="text"
+                            placeholder={t("enterYoutubeHandle")}
+                            value={socialProfiles.youtube || ""}
+                            onChange={(e) => updateSocialField("youtube", e.target.value)}
+                            className="h-10 text-sm"
+                            disabled={!canEditConfig || isSaving}
+                          />
+                        </div>
+                        <div className="space-y-1.5">
                           <Label htmlFor="social-linkedin" className="text-xs font-semibold">{t("linkedinHandle")}</Label>
                           <Input
                             id="social-linkedin"
