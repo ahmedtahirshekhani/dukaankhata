@@ -108,12 +108,6 @@ function InvoiceSocialDetails({
   const iconSize = isThermal ? 10 : 12;
   const iconColor = isThermal ? "#000000" : "#334155";
   const items = [
-    ...getFilledSocialNetworks(profiles).map((item) => ({
-      key: item.network,
-      network: item.network as SocialNetwork | "whatsapp",
-      label: item.handle,
-      href: item.href,
-    })),
     ...(["whatsapp1", "whatsapp2"] as const)
       .filter((key) => Boolean(profiles[key]))
       .map((key) => ({
@@ -122,6 +116,12 @@ function InvoiceSocialDetails({
         label: profiles[key],
         href: "",
       })),
+    ...getFilledSocialNetworks(profiles).map((item) => ({
+      key: item.network,
+      network: item.network as SocialNetwork | "whatsapp",
+      label: item.handle,
+      href: item.href,
+    })),
   ];
 
   const fontSize = isThermal ? 9 : 11;
