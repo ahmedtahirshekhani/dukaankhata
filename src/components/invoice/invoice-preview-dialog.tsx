@@ -32,6 +32,12 @@ import { db } from "@/lib/db/offline-db";
 import { getTodayHTMLDate, toHTMLDateString } from "@/lib/date-utils";
 import { getPaymentSplits } from "@/lib/payment-methods/payment-splits";
 import { capitalizeShopName } from "@/lib/utils";
+import {
+  EMPTY_SOCIAL_PROFILES,
+  parseSocialProfiles,
+  socialProfilesStorageKey,
+  type SocialProfiles,
+} from "@/lib/invoice/social-profiles";
 import { useOfflinePaymentMethods } from "@/lib/hooks/useOfflineData";
 
 export const normalizeWhatsAppNumber = (phone?: string) => {
@@ -232,6 +238,7 @@ type BrandingPayload = {
   companyName: string;
   companyPhone: string;
   companyEmail: string;
+  socialProfiles: SocialProfiles;
 };
 
 let brandingCache: BrandingPayload | null = null;
@@ -414,6 +421,9 @@ export function InvoicePreviewDialog({
   const [companyAddress, setCompanyAddress] = useState<string>(initialCompanyAddress || "");
   const [companyPhone, setCompanyPhone] = useState<string>(initialCompanyPhone || "");
   const [companyEmail, setCompanyEmail] = useState<string>(initialCompanyEmail || "");
+  const [socialProfiles, setSocialProfiles] = useState<SocialProfiles>({
+    ...EMPTY_SOCIAL_PROFILES,
+  });
   const [signatureImage, setSignatureImage] = useState<string | null>(null);
   const [includeSignature, setIncludeSignature] = useState(true);
   const [requestCustomerSignature, setRequestCustomerSignature] =
@@ -515,6 +525,10 @@ export function InvoicePreviewDialog({
         typeof window !== "undefined"
           ? localStorage.getItem(`companyEmail_${wsId}`)
           : null;
+      const cachedSocialProfiles =
+        typeof window !== "undefined"
+          ? parseSocialProfiles(localStorage.getItem(socialProfilesStorageKey(wsId)))
+          : { ...EMPTY_SOCIAL_PROFILES };
 
       // Set cached values if available
       if (cachedLogo) setCompanyLogo(cachedLogo);
@@ -523,6 +537,7 @@ export function InvoicePreviewDialog({
       if (cachedName) setCompanyName(capitalizeShopName(cachedName));
       if (cachedPhone) setCompanyPhone(cachedPhone);
       if (cachedEmail) setCompanyEmail(cachedEmail);
+      setSocialProfiles(cachedSocialProfiles);
 
       let data: BrandingPayload;
 
@@ -548,6 +563,7 @@ export function InvoicePreviewDialog({
               companyName: capitalizeShopName(payload.companyName || ""),
               companyPhone: payload.companyPhone || "",
               companyEmail: payload.companyEmail || "",
+              socialProfiles: parseSocialProfiles(payload.socialProfiles),
             };
           })().finally(() => {
             brandingInFlight = null;
@@ -564,6 +580,7 @@ export function InvoicePreviewDialog({
       const name = capitalizeShopName(data.companyName || "");
       const phone = data.companyPhone || "";
       const email = data.companyEmail || "";
+      const nextSocialProfiles = parseSocialProfiles(data.socialProfiles);
 
       // Update state with API data
       setCompanyLogo(logo);
@@ -572,6 +589,7 @@ export function InvoicePreviewDialog({
       setCompanyName(name || capitalizeShopName(initialCompanyName || ""));
       setCompanyPhone(phone || initialCompanyPhone || "");
       setCompanyEmail(email || initialCompanyEmail || "");
+      setSocialProfiles(nextSocialProfiles);
 
       // Update localStorage cache
       if (logo) localStorage.setItem(`companyLogo_${wsId}`, logo);
@@ -591,6 +609,11 @@ export function InvoicePreviewDialog({
 
       if (email) localStorage.setItem(`companyEmail_${wsId}`, email);
       else localStorage.removeItem(`companyEmail_${wsId}`);
+
+      localStorage.setItem(
+        socialProfilesStorageKey(wsId),
+        JSON.stringify(nextSocialProfiles),
+      );
     } catch (err) {
       console.error("branding fetch failed", err);
     }
@@ -600,7 +623,7 @@ export function InvoicePreviewDialog({
     loadBranding(); // Use localStorage for immediate display, then background fetch
 
     const handleUpdate = () => {
-      loadBranding();
+      loadBranding(true);
     };
     window.addEventListener("companyDetailsUpdated", handleUpdate);
     return () => {
@@ -612,7 +635,7 @@ export function InvoicePreviewDialog({
     if (!invoiceRef.current) return;
     setIsDownloading(true);
     // Wait a tick for the DOM to update so zoom is removed
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await new Promise((resolve) => setTimeout(resolve, 200));
     try {
       const mod = await import("html2pdf.js");
       const html2pdf = mod.default || mod;
@@ -809,7 +832,7 @@ export function InvoicePreviewDialog({
     if (!invoiceRef.current || typeof window === "undefined") return;
 
     setIsPrinting(true);
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await new Promise((resolve) => setTimeout(resolve, 200));
     try {
       const setup = getPrintPageSetup(printFormat);
       const html = buildPrintHtml(
@@ -909,6 +932,7 @@ export function InvoicePreviewDialog({
                   companyAddress={companyAddress}
                   companyPhone={companyPhone}
                   companyEmail={companyEmail}
+                  socialProfiles={socialProfiles}
                   customerNotes={customerNotes}
                   printFormat={printFormat}
                   isScreen={!(isPrinting || isDownloading || internalSendingWhatsApp)}

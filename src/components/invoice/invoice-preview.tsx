@@ -1,7 +1,7 @@
 
 "use client";
 
-import React, { forwardRef } from "react";
+import React, { forwardRef, useLayoutEffect, useState } from "react";
 import { useTranslations } from "next-intl";
 import {
   calculateDiscountValue,
@@ -9,6 +9,210 @@ import {
 } from "@/lib/invoice/calculations";
 import { capitalizeShopName, formatCurrencyString } from "@/lib/utils";
 import { formatUomDisplay, getUomShortcut } from "@/lib/uom";
+import {
+  getFilledSocialNetworks,
+  getVisibleSocialProfiles,
+  type SocialNetwork,
+  type SocialProfiles,
+} from "@/lib/invoice/social-profiles";
+import {
+  getSocialNetworkIconSrc,
+  SocialNetworkIcon,
+} from "@/components/invoice/social-profile-icons";
+
+function SocialProfileBadge({
+  network,
+  label,
+  iconSize,
+  fontSize,
+  color,
+}: {
+  network: SocialNetwork | "whatsapp";
+  label: string;
+  iconSize: number;
+  fontSize: number;
+  color: string;
+}) {
+  const [badgeSrc, setBadgeSrc] = useState("");
+  const height = Math.max(iconSize, fontSize + 2);
+
+  useLayoutEffect(() => {
+    let cancelled = false;
+    const scale = 3;
+    const gap = 4;
+    const font = `500 ${fontSize}px "Segoe UI", Arial, sans-serif`;
+    const canvas = document.createElement("canvas");
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    ctx.font = font;
+    const textWidth = Math.ceil(ctx.measureText(label).width);
+    const width = iconSize + gap + textWidth;
+    canvas.width = Math.max(1, Math.ceil(width * scale));
+    canvas.height = Math.max(1, Math.ceil(height * scale));
+
+    const draw = (img: HTMLImageElement) => {
+      if (cancelled) return;
+      ctx.setTransform(scale, 0, 0, scale, 0, 0);
+      ctx.clearRect(0, 0, width, height);
+      ctx.drawImage(img, 0, (height - iconSize) / 2, iconSize, iconSize);
+      ctx.font = font;
+      ctx.fillStyle = color;
+      ctx.textBaseline = "middle";
+      ctx.fillText(label, iconSize + gap, height / 2);
+      setBadgeSrc(canvas.toDataURL("image/png"));
+    };
+
+    const img = new Image();
+    img.onload = () => draw(img);
+    img.src = getSocialNetworkIconSrc(network, color);
+    if (img.complete && img.naturalWidth) draw(img);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [network, label, iconSize, fontSize, color, height]);
+
+  if (!badgeSrc) {
+    return (
+      <span style={{ whiteSpace: "nowrap", verticalAlign: "middle" }}>
+        <SocialNetworkIcon network={network} size={iconSize} color={color} />
+        <span style={{ marginLeft: "4px", verticalAlign: "middle" }}>{label}</span>
+      </span>
+    );
+  }
+
+  return (
+    <img
+      src={badgeSrc}
+      alt={label}
+      style={{
+        height: `${height}px`,
+        width: "auto",
+        display: "inline-block",
+        verticalAlign: "middle",
+      }}
+    />
+  );
+}
+
+function InvoiceSocialDetails({
+  profiles,
+  isThermal,
+  isScreen,
+}: {
+  profiles: SocialProfiles;
+  isThermal: boolean;
+  isScreen: boolean;
+}) {
+  const iconSize = isThermal ? 10 : 12;
+  const iconColor = isThermal ? "#000000" : "#334155";
+  const items = [
+    ...getFilledSocialNetworks(profiles).map((item) => ({
+      key: item.network,
+      network: item.network as SocialNetwork | "whatsapp",
+      label: item.handle,
+      href: item.href,
+    })),
+    ...(["whatsapp1", "whatsapp2"] as const)
+      .filter((key) => Boolean(profiles[key]))
+      .map((key) => ({
+        key,
+        network: "whatsapp" as const,
+        label: profiles[key],
+        href: "",
+      })),
+  ];
+
+  const fontSize = isThermal ? 9 : 11;
+
+  const renderItem = (item: (typeof items)[number]) => {
+    const content = (
+      <SocialProfileBadge
+        network={item.network}
+        label={item.label}
+        iconSize={iconSize}
+        fontSize={fontSize}
+        color={iconColor}
+      />
+    );
+
+    if (isScreen && item.href) {
+      return (
+        <a
+          href={item.href}
+          target="_blank"
+          rel="noopener noreferrer"
+          style={{
+            color: "inherit",
+            textDecoration: "none",
+            display: "inline-block",
+            verticalAlign: "middle",
+          }}
+        >
+          {content}
+        </a>
+      );
+    }
+
+    return content;
+  };
+
+  if (isThermal) {
+    return (
+      <div
+        style={{
+          marginTop: "6px",
+          fontSize: `${fontSize}px`,
+          color: iconColor,
+          textAlign: "center",
+        }}
+      >
+        {items.map((item) => (
+          <span
+            key={item.key}
+            style={{
+              display: "inline-block",
+              margin: "2px 5px",
+              verticalAlign: "middle",
+            }}
+          >
+            {renderItem(item)}
+          </span>
+        ))}
+      </div>
+    );
+  }
+
+  return (
+    <table
+      style={{
+        margin: "0 auto",
+        borderCollapse: "collapse",
+        fontSize: `${fontSize}px`,
+        color: iconColor,
+      }}
+    >
+      <tbody>
+        <tr>
+          {items.map((item) => (
+            <td
+              key={item.key}
+              style={{
+                padding: "0 8px",
+                verticalAlign: "middle",
+                whiteSpace: "nowrap",
+                textAlign: "center",
+              }}
+            >
+              {renderItem(item)}
+            </td>
+          ))}
+        </tr>
+      </tbody>
+    </table>
+  );
+}
 
 export interface InvoiceProduct {
   id: number | string;
@@ -65,6 +269,7 @@ export interface InvoicePreviewProps {
   companyAddress?: string;
   companyPhone?: string;
   companyEmail?: string;
+  socialProfiles?: SocialProfiles | null;
   customerNotes?: string;
   printFormat?: PrintFormat;
   isScreen?: boolean;
@@ -125,6 +330,7 @@ export const InvoicePreview = forwardRef<HTMLDivElement, InvoicePreviewProps>(
       companyAddress,
       companyPhone,
       companyEmail,
+      socialProfiles,
       customerNotes = "",
       printFormat = "a4",
       isScreen = false,
@@ -132,6 +338,7 @@ export const InvoicePreview = forwardRef<HTMLDivElement, InvoicePreviewProps>(
     ref,
   ) => {
     const companyName = capitalizeShopName(rawCompanyName);
+    const visibleSocialProfiles = getVisibleSocialProfiles(socialProfiles);
     const t = useTranslations("invoice");
     const remainingBalance = Math.max(0, total - paidAmount);
     const isThermal = isThermalPrintFormat(printFormat);
@@ -174,7 +381,11 @@ export const InvoicePreview = forwardRef<HTMLDivElement, InvoicePreviewProps>(
       : {
           outerPad: "24px",
           outerPadNum: 24,
-          minHeight: isScreen ? "auto" : "277mm",      // A4 / Letter — ensures footer sticks to bottom when printing
+          minHeight: isScreen
+            ? "auto"
+            : printFormat === "letter"
+              ? "257mm"
+              : "274mm",      // Keep A4/Letter within the printable area after PDF margins
           headerFontSize: "22px",
           textFontSize: "13px",
           boldFontSize: "16px",
@@ -197,7 +408,7 @@ export const InvoicePreview = forwardRef<HTMLDivElement, InvoicePreviewProps>(
         className="invoice-preview-container"
         style={{
           background: "#ffffff",
-          border: isThermal ? "none" : "1px solid #e9ecefff",
+          border: isThermal || !isScreen ? "none" : "1px solid #e9ecefff",
           borderRadius: "6px",
           fontFamily: "'Segoe UI', Arial, sans-serif",
           boxSizing: "border-box",
@@ -267,6 +478,13 @@ export const InvoicePreview = forwardRef<HTMLDivElement, InvoicePreviewProps>(
                     {companyName}
                   </div>
                 )}
+                {visibleSocialProfiles && (
+                  <InvoiceSocialDetails
+                    profiles={visibleSocialProfiles}
+                    isThermal={isThermal}
+                    isScreen={isScreen}
+                  />
+                )}
                 {companyAddress && (
                   <div style={{ fontSize: "10px", color: "#334155", marginTop: "4px", lineHeight: 1.4, whiteSpace: "pre-line" }}>
                     {companyAddress}
@@ -330,7 +548,7 @@ export const InvoicePreview = forwardRef<HTMLDivElement, InvoicePreviewProps>(
                           {companyName}
                         </div>
                       )}
-                      {companyAddress && (
+                      {!visibleSocialProfiles && companyAddress && (
                         <div style={{
                           fontSize: "11px",
                           color: "#334155",
@@ -342,7 +560,7 @@ export const InvoicePreview = forwardRef<HTMLDivElement, InvoicePreviewProps>(
                         </div>
                       )}
                       {/* Phone / Email — inner table keeps perfect vertical alignment */}
-                      {(companyPhone || companyEmail) && (
+                      {!visibleSocialProfiles && (companyPhone || companyEmail) && (
                         <table style={{ margin: "6px auto 0", borderCollapse: "collapse" }}>
                           <tbody>
                             <tr>
@@ -388,6 +606,67 @@ export const InvoicePreview = forwardRef<HTMLDivElement, InvoicePreviewProps>(
                       </div>
                     </td>
                   </tr>
+                  {visibleSocialProfiles && (
+                    <tr>
+                      <td colSpan={3} style={{ textAlign: "center", paddingTop: "6px" }}>
+                        <InvoiceSocialDetails
+                          profiles={visibleSocialProfiles}
+                          isThermal={isThermal}
+                          isScreen={isScreen}
+                        />
+                      </td>
+                    </tr>
+                  )}
+                  {visibleSocialProfiles && (companyAddress || companyPhone || companyEmail) && (
+                    <tr>
+                      <td />
+                      <td style={{ textAlign: "center", verticalAlign: "top" }}>
+                        {companyAddress && (
+                          <div style={{
+                            fontSize: "11px",
+                            color: "#334155",
+                            marginTop: "4px",
+                            lineHeight: 1.5,
+                            whiteSpace: "pre-line",
+                          }}>
+                            {companyAddress}
+                          </div>
+                        )}
+                        {(companyPhone || companyEmail) && (
+                          <table style={{ margin: "6px auto 0", borderCollapse: "collapse" }}>
+                            <tbody>
+                              <tr>
+                                {companyPhone && (
+                                  <td style={{
+                                    paddingRight: companyEmail ? "20px" : "0",
+                                    fontSize: "11px",
+                                    color: "#334155",
+                                    verticalAlign: "middle",
+                                    whiteSpace: "nowrap",
+                                  }}>
+                                    <span style={{ fontSize: "12px", marginRight: "4px" }}>&#9742;</span>
+                                    <span>{companyPhone}</span>
+                                  </td>
+                                )}
+                                {companyEmail && (
+                                  <td style={{
+                                    fontSize: "11px",
+                                    color: "#334155",
+                                    verticalAlign: "middle",
+                                    whiteSpace: "nowrap",
+                                  }}>
+                                    <span style={{ fontSize: "12px", marginRight: "4px" }}>&#9993;</span>
+                                    <span style={{ textTransform: "lowercase" }}>{companyEmail}</span>
+                                  </td>
+                                )}
+                              </tr>
+                            </tbody>
+                          </table>
+                        )}
+                      </td>
+                      <td />
+                    </tr>
+                  )}
                 </tbody>
               </table>
             )}

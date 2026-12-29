@@ -366,23 +366,39 @@ export const PaymentMethodDropdown = forwardRef<HTMLButtonElement, PaymentMethod
           >
             <SelectTrigger
               className={cn(
-                "h-auto min-h-10 sm:min-h-9 whitespace-normal text-sm text-foreground [&>span]:line-clamp-none [&>span]:whitespace-normal [&>span]:overflow-visible [&>span]:min-w-0",
+                compact
+                  ? "h-10 min-h-10 max-h-10 sm:h-9 sm:min-h-9 sm:max-h-9 py-0 text-xs text-foreground overflow-hidden [&>span]:line-clamp-none [&>span]:block [&>span]:min-w-0 [&>span]:truncate [&>span]:whitespace-nowrap"
+                  : "h-auto min-h-10 sm:min-h-9 whitespace-normal text-sm text-foreground [&>span]:line-clamp-none [&>span]:whitespace-normal [&>span]:overflow-visible [&>span]:min-w-0",
                 className,
               )}
               ref={ref}
             >
               <SelectValue placeholder={placeholder}>
                 {selectedMethod ? (
-                  <div className="flex min-w-0 flex-col items-start gap-0.5 py-0.5 text-left">
-                    <span className="text-sm font-semibold leading-snug text-foreground whitespace-normal break-words">
-                      {selectedMethod.name}
-                    </span>
-                    {selectedMethod.bankDetails ? (
-                      <span className="max-w-full text-sm font-normal leading-snug text-slate-600 whitespace-normal break-words">
-                        {selectedMethod.bankDetails}
+                  compact ? (
+                    <span className="block min-w-0 truncate whitespace-nowrap text-left text-xs leading-none">
+                      <span className="font-medium text-foreground">
+                        {selectedMethod.name}
                       </span>
-                    ) : null}
-                  </div>
+                      {selectedMethod.bankDetails ? (
+                        <span className="font-normal text-slate-500">
+                          {" · "}
+                          {selectedMethod.bankDetails}
+                        </span>
+                      ) : null}
+                    </span>
+                  ) : (
+                    <div className="flex min-w-0 flex-col items-start gap-0.5 py-0.5 text-left">
+                      <span className="text-sm font-semibold leading-snug text-foreground whitespace-normal break-words">
+                        {selectedMethod.name}
+                      </span>
+                      {selectedMethod.bankDetails ? (
+                        <span className="max-w-full text-sm font-normal leading-snug text-slate-600 whitespace-normal break-words">
+                          {selectedMethod.bankDetails}
+                        </span>
+                      ) : null}
+                    </div>
+                  )
                 ) : undefined}
               </SelectValue>
             </SelectTrigger>
@@ -438,18 +454,19 @@ export const PaymentMethodDropdown = forwardRef<HTMLButtonElement, PaymentMethod
                   <SelectItem
                     key={String(method.id)}
                     value={String(method.id)}
-                    className="items-start py-2 text-foreground focus:bg-sky-50 focus:text-foreground data-[highlighted]:bg-sky-50 data-[highlighted]:text-foreground"
+                    className="items-center py-1.5 text-foreground focus:bg-sky-50 focus:text-foreground data-[highlighted]:bg-sky-50 data-[highlighted]:text-foreground"
                   >
-                    <div className="flex flex-col items-start gap-0.5 py-0.5">
-                      <span className="text-sm font-semibold leading-snug text-foreground">
+                    <span className="block min-w-0 max-w-full truncate whitespace-nowrap text-left text-sm leading-none">
+                      <span className="font-medium text-foreground">
                         {method.name}
                       </span>
-                      {method.bankDetails && (
-                        <span className="max-w-full text-sm font-normal leading-snug text-slate-600 whitespace-normal break-words">
+                      {method.bankDetails ? (
+                        <span className="font-normal text-slate-500">
+                          {" · "}
                           {method.bankDetails}
                         </span>
-                      )}
-                    </div>
+                      ) : null}
+                    </span>
                   </SelectItem>
                 ))}
               </div>
