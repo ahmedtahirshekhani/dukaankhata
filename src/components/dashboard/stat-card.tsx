@@ -16,6 +16,7 @@ export interface StatCardProps {
   isLoading?: boolean;
   subValue?: string;
   className?: string;
+  valueClassName?: string;
 }
 
 export function StatCard({
@@ -29,6 +30,7 @@ export function StatCard({
   isLoading,
   subValue,
   className,
+  valueClassName,
 }: StatCardProps) {
   const bgColor = noIconBg
     ? ""
@@ -62,7 +64,7 @@ export function StatCard({
         </div>
       </div>
       <div>
-        <div className="flex items-center gap-1 font-bold text-sm sm:text-base leading-tight text-slate-900 dark:text-slate-50">
+        <div className={cn("flex items-center gap-1 font-bold text-sm sm:text-base leading-tight text-slate-900 dark:text-slate-50", valueClassName)}>
           {isLoading ? (
             <Skeleton className="h-5 w-24 rounded" />
           ) : isPrivacy ? (

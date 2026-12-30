@@ -380,19 +380,29 @@ export function exportProfitabilityToExcel(
 ): void {
   const workbook = XLSX.utils.book_new();
 
+  const s: any = data.summary || {};
   // Summary Sheet
   const summaryData = [
     ["Profitability Summary"],
     [],
     ["Metric", "Value"],
-    ["Total Revenue", Math.floor(data.summary.totalRevenue || 0)],
-    ["Total Expenses", Math.floor(data.summary.totalExpenses || 0)],
-    ["Net Profit", Math.floor(data.summary.netProfit || 0)],
-    ["Profit Margin (%)", (data.summary.profitMargin || 0).toFixed(2)],
-    ["Total Orders", data.summary.totalOrders || 0],
-    ["Total Expense Items", data.summary.totalExpenseItems || 0],
-    ["Avg Order Value", Math.floor(data.summary.avgOrderValue || 0)],
-    ["Avg Expense Value", Math.floor(data.summary.avgExpenseValue || 0)],
+    ["Gross Sales (Invoices / Orders)", Math.round(s.grossSales ?? s.ordersRevenue ?? 0)],
+    ["Less: Sales Discount", -Math.round(s.totalDiscounts || 0)],
+    ["Less: Sales Returns", -Math.round(s.totalSaleReturns || 0)],
+    ["Counter Sales", Math.round(s.counterSalesRevenue || 0)],
+    ["Total Operating Income (Net Sales)", Math.round(s.totalRevenue || 0)],
+    ["Gross COGS", Math.round(s.grossCOGS ?? s.totalCOGS ?? 0)],
+    ["Less: Cost of Returned Goods", -Math.round(s.returnedCOGS || 0)],
+    ["Net COGS", Math.round(s.totalCOGS || 0)],
+    ["Gross Profit", Math.round(s.grossProfit || 0)],
+    ["Total Operating Expenses", Math.round(s.totalExpenses || 0)],
+    ["Operating / Net Profit", Math.round(s.operatingProfit ?? s.netProfit ?? 0)],
+    ["Profit Margin (%)", (s.profitMargin || 0).toFixed(2)],
+    ["Total Orders", s.totalOrders || 0],
+    ["Total Returns", s.returnsCount || 0],
+    ["Total Expense Items", s.totalExpenseItems || 0],
+    ["Avg Order Value", Math.round(s.avgOrderValue || 0)],
+    ["Avg Expense Value", Math.round(s.avgExpenseValue || 0)],
   ];
 
   const summaryWorksheet = XLSX.utils.aoa_to_sheet(summaryData);

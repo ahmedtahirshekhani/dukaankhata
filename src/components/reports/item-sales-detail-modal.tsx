@@ -81,6 +81,11 @@ export function ItemSalesDetailModal({
       }
       const json = await res.json();
       setData(json);
+      if ((json?.sales?.length || 0) === 0 && (json?.returns?.length || 0) > 0) {
+        setActiveTab("returns");
+      } else {
+        setActiveTab("sales");
+      }
     } catch (err: any) {
       console.error("Error loading item sales details:", err);
       setError(err.message || t("failedToLoad"));
@@ -252,7 +257,7 @@ export function ItemSalesDetailModal({
                   <div className="text-[11px] font-medium text-sky-600 dark:text-sky-400 flex items-center gap-1">
                     <Package className="w-3.5 h-3.5" /> {t("netUnitsSold")}
                   </div>
-                  <div className="text-base sm:text-lg font-bold text-sky-600 dark:text-sky-400 mt-0.5">
+                  <div className={`text-base sm:text-lg font-bold mt-0.5 ${(summary?.netQuantitySold || 0) < 0 ? "text-rose-600 dark:text-rose-400" : "text-sky-600 dark:text-sky-400"}`}>
                     {summary?.netQuantitySold || 0}{" "}
                     <span className="text-[10px] text-muted-foreground">{getUomShortcut(product?.uom)}</span>
                   </div>
@@ -267,7 +272,7 @@ export function ItemSalesDetailModal({
                   <div className="text-[11px] font-medium text-indigo-600 dark:text-indigo-400 flex items-center gap-1">
                     <DollarSign className="w-3.5 h-3.5" /> {t("netRevenue")}
                   </div>
-                  <div className="text-base sm:text-lg font-bold text-foreground mt-0.5">
+                  <div className={`text-base sm:text-lg font-bold mt-0.5 ${(summary?.totalNetRevenue || 0) < 0 ? "text-rose-600 dark:text-rose-400" : "text-foreground"}`}>
                     {formatCurrency(summary?.totalNetRevenue || 0)}
                   </div>
                   <div className="text-[10px] text-muted-foreground">
@@ -279,10 +284,10 @@ export function ItemSalesDetailModal({
                   <div className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
                     <TrendingUp className="w-3.5 h-3.5" /> {t("grossProfit")}
                   </div>
-                  <div className="text-base sm:text-lg font-bold text-emerald-600 dark:text-emerald-400 mt-0.5">
+                  <div className={`text-base sm:text-lg font-bold mt-0.5 ${(summary?.totalProfit || 0) < 0 ? "text-rose-600 dark:text-rose-400" : "text-emerald-600 dark:text-emerald-400"}`}>
                     {formatCurrency(summary?.totalProfit || 0)}
                   </div>
-                  <div className="text-[10px] text-emerald-700/80 dark:text-emerald-300/80 font-medium">
+                  <div className="text-[10px] text-muted-foreground font-medium">
                     {summary?.profitMargin || 0}% {t("margin")} ({t("cogs")}: {formatCurrency(summary?.totalCogs || 0)})
                   </div>
                 </div>
