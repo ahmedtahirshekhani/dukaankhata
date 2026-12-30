@@ -401,11 +401,11 @@ export default function PurchaseReturnPage() {
       prev.map((line) =>
         line.id === lineId
           ? {
-              ...line,
-              productId,
-              itemName: product.name,
-              rate: resolvedCostRate > 0 ? resolvedCostRate.toString() : line.rate,
-            }
+            ...line,
+            productId,
+            itemName: product.name,
+            rate: resolvedCostRate > 0 ? resolvedCostRate.toString() : line.rate,
+          }
           : line
       )
     );
@@ -855,12 +855,12 @@ export default function PurchaseReturnPage() {
     setFormItems(
       parsedItems?.length
         ? parsedItems.map((line: any, index: number) => ({
-            id: line.id || `${item.id}-${index}`,
-            productId: (line.productId || line.product_id || "").toString(),
-            itemName: line.itemName || line.item_name || "",
-            quantity: String(line.quantity ?? 1),
-            rate: String(line.rate ?? 0),
-          }))
+          id: line.id || `${item.id}-${index}`,
+          productId: (line.productId || line.product_id || "").toString(),
+          itemName: line.itemName || line.item_name || "",
+          quantity: String(line.quantity ?? 1),
+          rate: String(line.rate ?? 0),
+        }))
         : [createItem()]
     );
     setPaymentLines(
@@ -1394,9 +1394,9 @@ export default function PurchaseReturnPage() {
                   onDelete={
                     can("purchase", "delete_purchase_return")
                       ? () => {
-                          setTransactionToDelete(item);
-                          setShowDeleteDialog(true);
-                        }
+                        setTransactionToDelete(item);
+                        setShowDeleteDialog(true);
+                      }
                       : undefined
                   }
                   t={t}

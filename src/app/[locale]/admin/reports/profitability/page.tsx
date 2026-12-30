@@ -23,6 +23,7 @@ import {
   Loader2,
   ArrowLeft,
   Receipt,
+  Package,
 } from "lucide-react";
 import { exportProfitabilityToExcel } from "@/lib/excel";
 import { capitalizeShopName, formatCurrency, formatStatementDate, cn } from "@/lib/utils";
@@ -266,12 +267,19 @@ export default function ProfitabilityReportPage() {
     }
   };
 
+  const grossMarginPct = useMemo(() => {
+    const rev = Number(summary.totalRevenue) || 0;
+    const gp = Number(summary.grossProfit) || 0;
+    return rev > 0 ? Math.round((gp / rev) * 1000) / 10 : 0;
+  }, [summary.totalRevenue, summary.grossProfit]);
+
   const pdfKpis: ReportPdfKpi[] = useMemo(() => [
-    { label: "Total Sales", value: formatCurrency(summary.totalRevenue) },
-    { label: "Total Expenses", value: formatCurrency(summary.totalExpenses) },
-    { label: "Net Profit", value: formatCurrency(summary.operatingProfit), highlight: true },
-    { label: "Profit Margin", value: `${(summary.profitMargin || 0).toFixed(2)}%`, highlight: true },
-  ], [summary]);
+    { label: tProfit("netSales") || "Net Sales", value: formatCurrency(summary.totalRevenue, true) },
+    { label: tProfit("costOfGoodsSold") || "COGS", value: formatCurrency(summary.totalCOGS, true) },
+    { label: tProfit("grossProfit") || "Gross Profit", value: `${formatCurrency(summary.grossProfit, true)} (${grossMarginPct}%)`, highlight: true },
+    { label: tProfit("totalExpenses") || "Expenses", value: formatCurrency(summary.totalExpenses, true) },
+    { label: tProfit("netProfit") || "Net Profit", value: `${formatCurrency(summary.operatingProfit, true)} (${(summary.profitMargin || 0).toFixed(1)}%)`, highlight: true },
+  ], [summary, grossMarginPct, tProfit]);
 
   const expenseColumns: ColumnDef<ProfitabilityExpense>[] = useMemo(
     () => [
@@ -421,34 +429,64 @@ export default function ProfitabilityReportPage() {
         </CardContent>
       </Card>
 
-      {/* Summary KPI Cards with Reusable StatCards */}
-      <div className="grid gap-3 sm:gap-4 grid-cols-2 lg:grid-cols-4">
+      {/* Summary KPI Cards — Reconciled P&L Flow: Net Sales -> COGS -> Gross Profit -> Expenses -> Net Operating Profit */}
+      <div className="grid gap-3 sm:gap-4 grid-cols-2 md:grid-cols-3 lg:grid-cols-5">
         <StatCard
-          title={tProfit("totalRevenue") || "Total Revenue"}
-          value={formatCurrency(summary.totalRevenue)}
-          subValue={`${summary.totalOrders || 0} ${tProfit("orders") || "Orders"}`}
+          title={tProfit("netSales") || "Net Sales"}
+          value={formatCurrency(summary.totalRevenue, true)}
+          subValue={
+            (summary.returnsCount || 0) > 0
+              ? `${summary.totalOrders || 0} ${tProfit("orders") || "orders"} • ${summary.returnsCount} ${tProfit("returns") || "returns"}`
+              : `${summary.totalOrders || 0} ${tProfit("orders") || "orders"}`
+          }
+          valueClassName={(summary.totalRevenue || 0) < 0 ? "text-rose-600 dark:text-rose-400" : "text-indigo-700 dark:text-indigo-300"}
           icon={TrendingUp}
           isLoading={loading}
         />
         <StatCard
-          title={tProfit("totalExpenses") || "Total Expenses"}
-          value={formatCurrency(summary.totalExpenses)}
-          subValue={`${summary.totalExpenseItems || 0} ${tProfit("expenses") || "Expenses"}`}
+          title={tProfit("costOfGoodsSold") || "Cost of Goods (COGS)"}
+          value={formatCurrency(summary.totalCOGS, true)}
+          subValue={
+            (summary.returnedCOGS || 0) > 0
+              ? `Ret: ${formatCurrency(-(summary.returnedCOGS || 0), true)}`
+              : (summary.totalRevenue || 0) > 0
+              ? `${(((summary.totalCOGS || 0) / summary.totalRevenue) * 100).toFixed(1)}% of sales`
+              : undefined
+          }
+          valueClassName={(summary.totalCOGS || 0) < 0 ? "text-emerald-600 dark:text-emerald-400" : undefined}
+          icon={Package}
+          isLoading={loading}
+        />
+        <StatCard
+          title={tProfit("grossProfit") || "Gross Profit"}
+          value={formatCurrency(summary.grossProfit, true)}
+          subValue={`${grossMarginPct}% ${tProfit("grossMargin") || "gross margin"}`}
+          valueClassName={
+            (summary.grossProfit || 0) < 0
+              ? "text-rose-600 dark:text-rose-400"
+              : "text-emerald-600 dark:text-emerald-400"
+          }
+          icon={Receipt}
+          isLoading={loading}
+        />
+        <StatCard
+          title={tProfit("totalExpenses") || "Operating Expenses"}
+          value={formatCurrency(summary.totalExpenses, true)}
+          subValue={`${summary.totalExpenseItems || 0} ${tProfit("expenses") || "expenses"}`}
+          isExpense={true}
           icon={TrendingDown}
           isLoading={loading}
         />
         <StatCard
           title={tProfit("netProfit") || "Net Profit"}
-          value={formatCurrency(summary.operatingProfit)}
-          subValue={`${((summary.operatingProfit / (summary.totalRevenue || 1)) * 100).toFixed(2)}% ${tProfit("margin") || "Margin"}`}
+          value={formatCurrency(summary.operatingProfit, true)}
+          subValue={`${(summary.profitMargin || 0).toFixed(1)}% ${tProfit("netMargin") || "net margin"}`}
+          valueClassName={
+            (summary.operatingProfit || 0) < 0
+              ? "text-rose-600 dark:text-rose-400"
+              : "text-emerald-600 dark:text-emerald-400"
+          }
           icon={DollarSign}
-          isLoading={loading}
-        />
-        <StatCard
-          title={tProfit("profitMargin") || "Profit Margin"}
-          value={`${(summary.profitMargin || 0).toFixed(2)}%`}
-          subValue={tProfit("marginDescription") || "Overall Margin"}
-          icon={Percent}
           isLoading={loading}
         />
       </div>
@@ -473,31 +511,84 @@ export default function ProfitabilityReportPage() {
                       <td colSpan={2} className="font-bold py-3 px-4 sm:px-6 text-sm sm:text-base text-foreground">{tProfit("operatingIncome") || "Operating Income"}</td>
                     </tr>
                     <tr className="border-b">
-                      <td className="py-2.5 px-6 sm:px-10 text-muted-foreground">Sale Invoices / Orders</td>
-                      <td className="text-right py-2.5 px-4 sm:px-6 font-medium">{formatCurrency(summary.ordersRevenue || 0)}</td>
+                      <td className="py-2.5 px-6 sm:px-10 text-muted-foreground">{tProfit("grossSales") || "Gross Sales (Invoices / Orders)"}</td>
+                      <td className="text-right py-2.5 px-4 sm:px-6 font-medium">{formatCurrency(summary.grossSales ?? summary.ordersRevenue ?? 0)}</td>
                     </tr>
                     <tr className="border-b">
-                      <td className="py-2.5 px-6 sm:px-10 text-muted-foreground">Counter Sales</td>
+                      <td className="py-2.5 px-6 sm:px-10 text-muted-foreground">{tProfit("salesDiscount") || "Less: Sales Discount"}</td>
+                      <td className={cn(
+                        "text-right py-2.5 px-4 sm:px-6 font-medium",
+                        (summary.totalDiscounts || 0) > 0 ? "text-amber-600 dark:text-amber-400" : "text-muted-foreground"
+                      )}>
+                        {(summary.totalDiscounts || 0) > 0 ? formatCurrency(-(summary.totalDiscounts || 0)) : formatCurrency(0)}
+                      </td>
+                    </tr>
+                    <tr className="border-b">
+                      <td className="py-2.5 px-6 sm:px-10 text-muted-foreground">{tProfit("salesReturns") || "Less: Sales Returns"}</td>
+                      <td className={cn(
+                        "text-right py-2.5 px-4 sm:px-6 font-medium",
+                        (summary.totalSaleReturns || 0) > 0 ? "text-rose-600 dark:text-rose-400" : "text-muted-foreground"
+                      )}>
+                        {(summary.totalSaleReturns || 0) > 0 ? formatCurrency(-(summary.totalSaleReturns || 0)) : formatCurrency(0)}
+                      </td>
+                    </tr>
+                    {(summary.shippingAndCharges || 0) > 0 && (
+                      <tr className="border-b">
+                        <td className="py-2.5 px-6 sm:px-10 text-muted-foreground">{tProfit("shippingAndCharges") || "Shipping & Other Charges"}</td>
+                        <td className="text-right py-2.5 px-4 sm:px-6 font-medium">{formatCurrency(summary.shippingAndCharges || 0)}</td>
+                      </tr>
+                    )}
+                    <tr className="border-b">
+                      <td className="py-2.5 px-6 sm:px-10 text-muted-foreground">{tProfit("counterSales") || "Counter Sales"}</td>
                       <td className="text-right py-2.5 px-4 sm:px-6 font-medium">{formatCurrency(summary.counterSalesRevenue || 0)}</td>
                     </tr>
                     <tr className="bg-muted/30 border-b">
                       <td className="font-bold py-3 px-4 sm:px-6 text-foreground">{tProfit("totalFor", { name: tProfit("operatingIncome") || "Operating Income" })}</td>
-                      <td className="text-right font-bold py-3 px-4 sm:px-6">{formatCurrency(summary.totalRevenue)}</td>
+                      <td className={cn(
+                        "text-right font-bold py-3 px-4 sm:px-6",
+                        (summary.totalRevenue || 0) < 0 ? "text-rose-600 dark:text-rose-400" : ""
+                      )}>
+                        {formatCurrency(summary.totalRevenue)}
+                      </td>
                     </tr>
 
                     {/* Cost of Goods Sold */}
                     <tr className="bg-muted/30">
                       <td colSpan={2} className="font-bold py-3 px-4 sm:px-6 text-sm sm:text-base text-foreground mt-2">{tProfit("costOfGoodsSold") || "Cost of Goods Sold (COGS)"}</td>
                     </tr>
+                    {(summary.returnedCOGS || 0) > 0 && (
+                      <>
+                        <tr className="border-b">
+                          <td className="py-2.5 px-6 sm:px-10 text-muted-foreground">{tProfit("grossCogs") || "Gross Cost of Goods Sold"}</td>
+                          <td className="text-right py-2.5 px-4 sm:px-6 font-medium">{formatCurrency(summary.grossCOGS || 0)}</td>
+                        </tr>
+                        <tr className="border-b">
+                          <td className="py-2.5 px-6 sm:px-10 text-muted-foreground">{tProfit("returnedCogs") || "Less: Cost of Returned Goods"}</td>
+                          <td className="text-right py-2.5 px-4 sm:px-6 font-medium text-emerald-600 dark:text-emerald-400">
+                            {formatCurrency(-(summary.returnedCOGS || 0))}
+                          </td>
+                        </tr>
+                      </>
+                    )}
                     <tr className="bg-muted/30 border-b">
                       <td className="font-bold py-3 px-4 sm:px-6 text-foreground">{tProfit("totalFor", { name: tProfit("costOfGoodsSold") || "Cost of Goods Sold" })}</td>
-                      <td className="text-right font-bold py-3 px-4 sm:px-6">{formatCurrency(summary.totalCOGS)}</td>
+                      <td className={cn(
+                        "text-right font-bold py-3 px-4 sm:px-6",
+                        (summary.totalCOGS || 0) < 0 ? "text-emerald-600 dark:text-emerald-400" : ""
+                      )}>
+                        {formatCurrency(summary.totalCOGS)}
+                      </td>
                     </tr>
 
                     {/* Gross Profit */}
                     <tr className="border-b-2 border-b-muted-foreground/30 bg-muted/40">
                       <td className="font-bold py-4 px-4 sm:px-6 text-sm sm:text-base">{tProfit("grossProfit") || "Gross Profit"}</td>
-                      <td className="text-right font-bold py-4 px-4 sm:px-6 text-sm sm:text-base">{formatCurrency(summary.grossProfit)}</td>
+                      <td className={cn(
+                        "text-right font-bold py-4 px-4 sm:px-6 text-sm sm:text-base",
+                        (summary.grossProfit || 0) < 0 ? "text-rose-600 dark:text-rose-400" : ""
+                      )}>
+                        {formatCurrency(summary.grossProfit)}
+                      </td>
                     </tr>
 
                     {/* Operating Expense */}
@@ -523,7 +614,12 @@ export default function ProfitabilityReportPage() {
                     {/* Operating Profit */}
                     <tr className="bg-muted/50 font-bold border-t-2 border-t-muted-foreground/40">
                       <td className="font-extrabold py-4 px-4 sm:px-6 text-base sm:text-lg text-foreground">{tProfit("operatingProfit") || "Operating Profit"}</td>
-                      <td className="text-right font-extrabold py-4 px-4 sm:px-6 text-base sm:text-lg">{formatCurrency(summary.operatingProfit)}</td>
+                      <td className={cn(
+                        "text-right font-extrabold py-4 px-4 sm:px-6 text-base sm:text-lg",
+                        (summary.operatingProfit || 0) < 0 ? "text-rose-600 dark:text-rose-400" : ""
+                      )}>
+                        {formatCurrency(summary.operatingProfit)}
+                      </td>
                     </tr>
                   </tbody>
                 </table>
@@ -556,7 +652,10 @@ export default function ProfitabilityReportPage() {
           )} */}
 
           {/* No Data State */}
-          {summary.totalRevenue === 0 && summary.totalExpenses === 0 && (
+          {summary.totalRevenue === 0 &&
+            summary.totalExpenses === 0 &&
+            (summary.totalOrders || 0) === 0 &&
+            (summary.returnsCount || 0) === 0 && (
             <Card className="bg-card shadow-sm border-border/50 mt-4">
               <CardContent className="py-8 sm:py-12 text-center">
                 <p className="text-muted-foreground text-sm sm:text-base">{tProfit("noData") || "No data found for the selected period."}</p>
@@ -609,12 +708,38 @@ export default function ProfitabilityReportPage() {
             </PdfTableRow>
             <PdfTableRow>
               <PdfTableCell width="70%" style={{ padding: "5.5px 12px 5.5px 24px", color: "#475569" }}>
-                {tProfit("invoicesOrders") || "Sale Invoices / Orders"}
+                {tProfit("grossSales") || "Gross Sales (Invoices / Orders)"}
               </PdfTableCell>
               <PdfTableCell width="30%" align="right" style={{ padding: "5.5px 12px", textAlign: "right", fontWeight: 500, whiteSpace: "nowrap" }}>
-                {formatCurrency(summary.ordersRevenue || 0)}
+                {formatCurrency(summary.grossSales ?? summary.ordersRevenue ?? 0)}
               </PdfTableCell>
             </PdfTableRow>
+            <PdfTableRow>
+              <PdfTableCell width="70%" style={{ padding: "5.5px 12px 5.5px 24px", color: "#475569" }}>
+                {tProfit("salesDiscount") || "Less: Sales Discount"}
+              </PdfTableCell>
+              <PdfTableCell width="30%" align="right" style={{ padding: "5.5px 12px", textAlign: "right", fontWeight: 500, whiteSpace: "nowrap", color: (summary.totalDiscounts || 0) > 0 ? "#d97706" : "#475569" }}>
+                {(summary.totalDiscounts || 0) > 0 ? formatCurrency(-(summary.totalDiscounts || 0)) : formatCurrency(0)}
+              </PdfTableCell>
+            </PdfTableRow>
+            <PdfTableRow>
+              <PdfTableCell width="70%" style={{ padding: "5.5px 12px 5.5px 24px", color: "#475569" }}>
+                {tProfit("salesReturns") || "Less: Sales Returns"}
+              </PdfTableCell>
+              <PdfTableCell width="30%" align="right" style={{ padding: "5.5px 12px", textAlign: "right", fontWeight: 500, whiteSpace: "nowrap", color: (summary.totalSaleReturns || 0) > 0 ? "#e11d48" : "#475569" }}>
+                {(summary.totalSaleReturns || 0) > 0 ? formatCurrency(-(summary.totalSaleReturns || 0)) : formatCurrency(0)}
+              </PdfTableCell>
+            </PdfTableRow>
+            {(summary.shippingAndCharges || 0) > 0 && (
+              <PdfTableRow>
+                <PdfTableCell width="70%" style={{ padding: "5.5px 12px 5.5px 24px", color: "#475569" }}>
+                  {tProfit("shippingAndCharges") || "Shipping & Other Charges"}
+                </PdfTableCell>
+                <PdfTableCell width="30%" align="right" style={{ padding: "5.5px 12px", textAlign: "right", fontWeight: 500, whiteSpace: "nowrap" }}>
+                  {formatCurrency(summary.shippingAndCharges || 0)}
+                </PdfTableCell>
+              </PdfTableRow>
+            )}
             <PdfTableRow>
               <PdfTableCell width="70%" style={{ padding: "5.5px 12px 5.5px 24px", color: "#475569" }}>
                 {tProfit("counterSales") || "Counter Sales"}
@@ -627,12 +752,32 @@ export default function ProfitabilityReportPage() {
               <PdfTableCell width="70%" bold style={{ padding: "5.5px 12px" }}>
                 {tProfit("totalOperatingIncome") || "Total Operating Income"}
               </PdfTableCell>
-              <PdfTableCell width="30%" align="right" bold style={{ padding: "5.5px 12px", textAlign: "right", whiteSpace: "nowrap" }}>
+              <PdfTableCell width="30%" align="right" bold style={{ padding: "5.5px 12px", textAlign: "right", whiteSpace: "nowrap", color: (summary.totalRevenue || 0) < 0 ? "#e11d48" : undefined }}>
                 {formatCurrency(summary.totalRevenue)}
               </PdfTableCell>
             </PdfTableRow>
 
             {/* Cost of Goods Sold */}
+            {(summary.returnedCOGS || 0) > 0 && (
+              <>
+                <PdfTableRow>
+                  <PdfTableCell width="70%" style={{ padding: "5.5px 12px 5.5px 24px", color: "#475569" }}>
+                    {tProfit("grossCogs") || "Gross Cost of Goods Sold"}
+                  </PdfTableCell>
+                  <PdfTableCell width="30%" align="right" style={{ padding: "5.5px 12px", textAlign: "right", fontWeight: 500, whiteSpace: "nowrap" }}>
+                    {formatCurrency(summary.grossCOGS || 0)}
+                  </PdfTableCell>
+                </PdfTableRow>
+                <PdfTableRow>
+                  <PdfTableCell width="70%" style={{ padding: "5.5px 12px 5.5px 24px", color: "#475569" }}>
+                    {tProfit("returnedCogs") || "Less: Cost of Returned Goods"}
+                  </PdfTableCell>
+                  <PdfTableCell width="30%" align="right" style={{ padding: "5.5px 12px", textAlign: "right", fontWeight: 500, whiteSpace: "nowrap", color: "#059669" }}>
+                    {formatCurrency(-(summary.returnedCOGS || 0))}
+                  </PdfTableCell>
+                </PdfTableRow>
+              </>
+            )}
             <PdfTableRow style={{ backgroundColor: "#f1f5f9", fontWeight: "bold", borderBottom: "1px solid #cbd5e1" }}>
               <PdfTableCell width="70%" bold style={{ padding: "5.5px 12px" }}>
                 {tProfit("cogs") || "Cost of Goods Sold (COGS)"}

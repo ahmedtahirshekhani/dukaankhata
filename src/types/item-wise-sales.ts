@@ -13,6 +13,8 @@ export interface ItemSaleRecord {
   totalReturnedQuantity?: number; // Quantity Returned
   totalReturnedAmount?: number; // Total Return Value
   totalGrossAmount: number;
+  totalItemDiscount?: number;
+  totalOrderDiscount?: number;
   totalDiscount: number;
   totalRevenue: number; // Net Revenue
   totalCost: number; // Net Cost
@@ -40,6 +42,7 @@ export interface ItemWiseSaleSummary {
   totalGrossRevenue: number;
   totalDiscountGiven: number;
   totalNetRevenue: number;
+  totalCost?: number;
   totalProfitEarned: number;
   overallProfitMargin: number;
   topSellingItem?: {
@@ -75,6 +78,8 @@ export interface ItemWiseSaleExportItem {
   uom?: string;
   avgSellingPrice: number;
   totalGrossAmount: number;
+  totalItemDiscount?: number;
+  totalOrderDiscount?: number;
   totalDiscount: number;
   totalRevenue: number;
   totalProfit: number;

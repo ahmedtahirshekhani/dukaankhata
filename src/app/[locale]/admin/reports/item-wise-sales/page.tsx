@@ -27,7 +27,8 @@ import {
   Loader2,
   Tag,
   Receipt,
-  Sparkles
+  Sparkles,
+  RotateCcw,
 } from "lucide-react";
 import { exportItemWiseSalesToExcel } from "@/lib/excel";
 import { formatReadableDate, toHTMLDateString } from "@/lib/date-utils";
@@ -362,14 +363,20 @@ export default function ItemWiseSaleReportPage() {
 
   const pdfKpis: ReportPdfKpi[] = useMemo(
     () => [
-      { label: "Total Products", value: summary.totalProductsCount },
-      { label: t("totalUnitsSold") || "Units Sold", value: `${summary.totalItemsSold}` },
-      { label: t("grossSales") || "Gross Sales", value: formatCurrency(summary.totalGrossRevenue) },
-      { label: t("totalDiscount") || "Discounts", value: formatCurrency(summary.totalDiscountGiven) },
-      { label: t("totalNetRevenue") || "Net Revenue", value: formatCurrency(summary.totalNetRevenue), highlight: true },
+      { label: t("grossSales") || "Gross Sales", value: formatCurrency(summary.totalGrossRevenue, true) },
+      { label: t("totalDiscount") || "Total Discount", value: formatCurrency(summary.totalDiscountGiven, true) },
+      {
+        label: t("saleReturns") || "Sale Returns",
+        value:
+          summary.totalReturnedAmount && summary.totalReturnedAmount > 0
+            ? formatCurrency(-summary.totalReturnedAmount, true)
+            : formatCurrency(0),
+      },
+      { label: t("totalNetRevenue") || "Net Sales", value: formatCurrency(summary.totalNetRevenue, true), highlight: true },
+      { label: t("totalCogs") || "COGS", value: formatCurrency(summary.totalCost || 0, true) },
       {
         label: t("grossProfit") || "Gross Profit",
-        value: `${formatCurrency(summary.totalProfitEarned)} (${summary.overallProfitMargin}%)`,
+        value: `${formatCurrency(summary.totalProfitEarned, true)} (${summary.overallProfitMargin}%)`,
         highlight: true,
       },
     ],
@@ -447,7 +454,7 @@ export default function ItemWiseSaleReportPage() {
         className: "w-[90px] text-right justify-end",
         cell: (row) => (
           <div className="text-right">
-            <div className="font-medium text-xs">
+            <div className={`font-medium text-xs ${row.totalQuantitySold < 0 ? "text-rose-600 dark:text-rose-400" : ""}`}>
               {row.totalQuantitySold} <span className="text-[10px] text-muted-foreground">{getUomShortcut(row.uom) || "pcs"}</span>
             </div>
             {Boolean(row.totalReturnedQuantity && row.totalReturnedQuantity > 0) && (
@@ -476,11 +483,20 @@ export default function ItemWiseSaleReportPage() {
       {
         id: "totalDiscount",
         header: t("discount"),
-        className: "w-[85px] text-right justify-end",
+        className: "w-[95px] text-right justify-end",
         cell: (row) => (
-          <span className="text-xs text-muted-foreground">
-            {row.totalDiscount > 0 ? formatCurrency(row.totalDiscount) : "-"}
-          </span>
+          <div className="text-right">
+            <span className="text-xs text-muted-foreground">
+              {row.totalDiscount > 0 ? formatCurrency(row.totalDiscount) : "-"}
+            </span>
+            {Boolean(row.totalOrderDiscount && row.totalOrderDiscount > 0) && (
+              <div className="text-[9px] text-amber-600 dark:text-amber-400 font-normal whitespace-nowrap">
+                {row.totalItemDiscount && row.totalItemDiscount > 0
+                  ? `${Math.round(row.totalItemDiscount)} + ${Math.round(row.totalOrderDiscount || 0)} inv`
+                  : `${Math.round(row.totalOrderDiscount || 0)} inv`}
+              </div>
+            )}
+          </div>
         ),
       },
       {
@@ -490,7 +506,7 @@ export default function ItemWiseSaleReportPage() {
         sortable: true,
         className: "w-[110px] text-right justify-end",
         cell: (row) => (
-          <span className="text-xs font-bold text-foreground">
+          <span className={`text-xs font-bold ${row.totalRevenue < 0 ? "text-rose-600 dark:text-rose-400" : "text-foreground"}`}>
             {formatCurrency(row.totalRevenue)}
           </span>
         ),
@@ -603,7 +619,7 @@ export default function ItemWiseSaleReportPage() {
         width: "75px",
         align: "right",
         render: (row) => (
-          <span className="font-bold text-slate-900">
+          <span className={row.totalQuantitySold < 0 ? "font-bold text-rose-600" : "font-bold text-slate-900"}>
             {row.totalQuantitySold} {getUomShortcut(row.uom) || "pcs"}
           </span>
         ),
@@ -629,7 +645,7 @@ export default function ItemWiseSaleReportPage() {
         width: "95px",
         align: "right",
         render: (row) => (
-          <span className="font-bold text-slate-900">
+          <span className={row.totalRevenue < 0 ? "font-bold text-rose-600" : "font-bold text-slate-900"}>
             {formatCurrency(row.totalRevenue)}
           </span>
         ),
@@ -699,7 +715,7 @@ export default function ItemWiseSaleReportPage() {
       },
       {
         content: (
-          <span className="text-emerald-600 font-bold">
+          <span className={summary.totalProfitEarned >= 0 ? "text-emerald-600 font-bold" : "text-rose-600 font-bold"}>
             {formatCurrency(summary.totalProfitEarned)}
           </span>
         ),
@@ -866,56 +882,92 @@ export default function ItemWiseSaleReportPage() {
         </div>
       </Card>
 
-      {/* Summary KPI Cards using Reusable StatCard */}
+      {/* Summary KPI Cards — Left-to-Right Reconciled Accounting Flow: Gross -> Discount -> Returns -> Net Sales -> COGS -> Gross Profit */}
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2 sm:gap-2.5">
         <StatCard
-          title={t("totalNetRevenue")}
-          value={summary.totalNetRevenue}
-          icon={<DollarSign className="h-3.5 w-3.5 text-indigo-600" />}
-          isPrivacy={false}
-          currency="Rs."
-          isLoading={loading}
-        />
-
-        <StatCard
-          title={t("totalUnitsSold")}
-          value={summary.totalItemsSold}
-          icon={<Package className="h-3.5 w-3.5 text-emerald-600" />}
-          isPrivacy={false}
-          isLoading={loading}
-        />
-
-        <StatCard
           title={t("grossSales") || "Gross Sales"}
-          value={summary.totalGrossRevenue}
+          value={formatCurrency(summary.totalGrossRevenue, true)}
+          subValue={`${summary.totalProductsCount || 0} ${t("item") || "items"}`}
           icon={<Receipt className="h-3.5 w-3.5 text-blue-600" />}
           isPrivacy={false}
-          currency="Rs."
           isLoading={loading}
         />
 
         <StatCard
           title={t("totalDiscount")}
-          value={summary.totalDiscountGiven}
+          value={
+            summary.totalDiscountGiven > 0
+              ? formatCurrency(-summary.totalDiscountGiven, true)
+              : formatCurrency(0)
+          }
+          subValue={
+            summary.totalGrossRevenue > 0 && summary.totalDiscountGiven > 0
+              ? `${((summary.totalDiscountGiven / summary.totalGrossRevenue) * 100).toFixed(1)}% of gross`
+              : undefined
+          }
+          valueClassName={summary.totalDiscountGiven > 0 ? "text-amber-600 dark:text-amber-400" : undefined}
           icon={<Tag className="h-3.5 w-3.5 text-amber-600" />}
           isPrivacy={false}
-          currency="Rs."
+          isLoading={loading}
+        />
+
+        <StatCard
+          title={t("saleReturns") || "Sale Returns"}
+          value={
+            summary.totalReturnedAmount && summary.totalReturnedAmount > 0
+              ? formatCurrency(-summary.totalReturnedAmount, true)
+              : formatCurrency(0)
+          }
+          subValue={
+            summary.totalReturnedUnits && summary.totalReturnedUnits > 0
+              ? `${summary.totalReturnedUnits} ${t("unitsReturned") || "units returned"}`
+              : undefined
+          }
+          valueClassName={
+            summary.totalReturnedAmount && summary.totalReturnedAmount > 0
+              ? "text-rose-600 dark:text-rose-400"
+              : undefined
+          }
+          isExpense={Boolean(summary.totalReturnedAmount && summary.totalReturnedAmount > 0)}
+          icon={<RotateCcw className="h-3.5 w-3.5 text-rose-600" />}
+          isPrivacy={false}
+          isLoading={loading}
+        />
+
+        <StatCard
+          title={t("totalNetRevenue")}
+          value={formatCurrency(summary.totalNetRevenue, true)}
+          subValue={`${summary.totalItemsSold} ${t("netUnits") || "net units"}`}
+          valueClassName={summary.totalNetRevenue < 0 ? "text-rose-600 dark:text-rose-400" : "text-indigo-700 dark:text-indigo-300"}
+          icon={<DollarSign className="h-3.5 w-3.5 text-indigo-600" />}
+          isPrivacy={false}
+          isLoading={loading}
+        />
+
+        <StatCard
+          title={t("totalCogs") || "Cost of Goods (COGS)"}
+          value={formatCurrency(summary.totalCost || 0, true)}
+          subValue={
+            summary.totalNetRevenue > 0
+              ? `${(((summary.totalCost || 0) / summary.totalNetRevenue) * 100).toFixed(1)}% of sales`
+              : undefined
+          }
+          valueClassName={(summary.totalCost || 0) < 0 ? "text-emerald-600 dark:text-emerald-400" : undefined}
+          icon={<Package className="h-3.5 w-3.5 text-orange-600" />}
+          isPrivacy={false}
           isLoading={loading}
         />
 
         <StatCard
           title={t("grossProfit")}
-          value={summary.totalProfitEarned}
-          icon={<TrendingUp className="h-3.5 w-3.5 text-violet-600" />}
-          isPrivacy={false}
-          currency="Rs."
-          isLoading={loading}
-        />
-
-        <StatCard
-          title={t("profitMargin") || "Profit Margin"}
-          value={`${summary.overallProfitMargin}%`}
-          icon={<Percent className="h-3.5 w-3.5 text-pink-600" />}
+          value={formatCurrency(summary.totalProfitEarned, true)}
+          subValue={`${summary.overallProfitMargin}% ${t("margin") || "margin"}`}
+          valueClassName={
+            summary.totalProfitEarned < 0
+              ? "text-rose-600 dark:text-rose-400"
+              : "text-emerald-600 dark:text-emerald-400"
+          }
+          icon={<TrendingUp className="h-3.5 w-3.5 text-emerald-600" />}
           isPrivacy={false}
           isLoading={loading}
         />
@@ -991,8 +1043,8 @@ export default function ItemWiseSaleReportPage() {
                 </div>
               </div>
               <div className="text-right">
-                <div className="font-bold text-foreground">{formatCurrency(row.totalRevenue)}</div>
-                <div className="text-[10px] text-emerald-600 font-semibold">Profit: {formatCurrency(row.totalProfit)}</div>
+                <div className={`font-bold ${row.totalRevenue < 0 ? "text-rose-600" : "text-foreground"}`}>{formatCurrency(row.totalRevenue)}</div>
+                <div className={`text-[10px] font-semibold ${row.totalProfit >= 0 ? "text-emerald-600" : "text-rose-600"}`}>Profit: {formatCurrency(row.totalProfit)}</div>
               </div>
             </div>
             <div className="grid grid-cols-3 gap-2 pt-2 border-t border-border/50 text-[11px]">
