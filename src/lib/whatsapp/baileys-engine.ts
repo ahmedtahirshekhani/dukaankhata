@@ -494,6 +494,60 @@ class BaileysEngineManager {
     }
   }
 
+  private formatRecipientJid(toPhone: string): string {
+    let cleanedPhone = toPhone.replace(/\D/g, "");
+    if (cleanedPhone.startsWith("0") && cleanedPhone.length === 11) {
+      cleanedPhone = `92${cleanedPhone.slice(1)}`;
+    } else if (cleanedPhone.length === 10 && cleanedPhone.startsWith("3")) {
+      cleanedPhone = `92${cleanedPhone}`;
+    }
+    return `${cleanedPhone}@s.whatsapp.net`;
+  }
+
+  async hasSavedSession(shopId: string): Promise<boolean> {
+    const existingSocket = this.activeSockets.get(shopId);
+    if (existingSocket?.user) return true;
+
+    const keysCol = await getCollection(COLLECTIONS.WHATSAPP_AUTH_KEYS);
+    const credsDoc = await keysCol.findOne({ shop_id: toObjectId(shopId), key_id: "creds" });
+    if (!credsDoc?.data) return false;
+
+    try {
+      const creds = JSON.parse(credsDoc.data, BufferJSON.reviver);
+      return Boolean(creds?.me?.id);
+    } catch {
+      return false;
+    }
+  }
+
+  private async getReadySocket(
+    shopId: string
+  ): Promise<{ sock?: WASocket; error?: string }> {
+    let sock = this.activeSockets.get(shopId);
+
+    if (!sock) {
+      await this.getOrStartShopSession(shopId);
+      sock = this.activeSockets.get(shopId);
+    }
+
+    if (!sock) {
+      return { error: "WhatsApp session is not connected for this shop. Please scan the QR code first." };
+    }
+
+    let attempts = 0;
+    while (!sock?.user && attempts < 25) {
+      await new Promise((r) => setTimeout(r, 400));
+      sock = this.activeSockets.get(shopId) || sock;
+      attempts++;
+    }
+
+    if (!sock?.user) {
+      return { error: "WhatsApp session is initializing. Please try sending again in a few seconds." };
+    }
+
+    return { sock };
+  }
+
   /**
    * Send a text message to a customer from the shop owner's connected WhatsApp session.
    * Includes Anti-Ban Human Typing simulation (composing presence) and automatic connection recovery.
@@ -505,38 +559,13 @@ class BaileysEngineManager {
     options?: { simulateTyping?: boolean; minTypingMs?: number; maxTypingMs?: number }
   ): Promise<{ success: boolean; messageId?: string; error?: string }> {
     try {
-      let sock = this.activeSockets.get(shopId);
-
-      // If socket is not in memory, attempt starting/restoring session from MongoDB
-      if (!sock) {
-        await this.getOrStartShopSession(shopId);
-        sock = this.activeSockets.get(shopId);
+      const ready = await this.getReadySocket(shopId);
+      if (!ready.sock) {
+        return { success: false, error: ready.error };
       }
 
-      if (!sock) {
-        return { success: false, error: "WhatsApp session is not connected for this shop. Please scan the QR code first." };
-      }
-
-      // Wait for sock.user to be ready if restoring from MongoDB
-      let attempts = 0;
-      while (!sock?.user && attempts < 25) {
-        await new Promise((r) => setTimeout(r, 400));
-        sock = this.activeSockets.get(shopId) || sock;
-        attempts++;
-      }
-
-      if (!sock.user) {
-        return { success: false, error: "WhatsApp session is initializing. Please try sending again in a few seconds." };
-      }
-
-      // Format customer phone to JID (Pakistan standard & international format)
-      let cleanedPhone = toPhone.replace(/\D/g, "");
-      if (cleanedPhone.startsWith("0") && cleanedPhone.length === 11) {
-        cleanedPhone = `92${cleanedPhone.slice(1)}`;
-      } else if (cleanedPhone.length === 10 && cleanedPhone.startsWith("3")) {
-        cleanedPhone = `92${cleanedPhone}`;
-      }
-      const recipientJid = `${cleanedPhone}@s.whatsapp.net`;
+      const sock = ready.sock;
+      const recipientJid = this.formatRecipientJid(toPhone);
 
       // Anti-Ban Feature: Simulate human typing before message dispatch
       if (options?.simulateTyping) {
@@ -567,6 +596,75 @@ class BaileysEngineManager {
       console.error(`Failed to send WhatsApp message for shop ${shopId}:`, err);
       return { success: false, error: err?.message || "Failed to send message" };
     }
+  }
+
+  async sendDocumentMessage(
+    shopId: string,
+    toPhone: string,
+    document: Buffer,
+    options: { fileName: string; mimetype?: string; caption?: string }
+  ): Promise<{ success: boolean; messageId?: string; error?: string }> {
+    try {
+      const ready = await this.getReadySocket(shopId);
+      if (!ready.sock) {
+        return { success: false, error: ready.error };
+      }
+
+      const result = await ready.sock.sendMessage(this.formatRecipientJid(toPhone), {
+        document,
+        mimetype: options.mimetype || "application/pdf",
+        fileName: options.fileName,
+        caption: options.caption,
+      });
+
+      return {
+        success: true,
+        messageId: result?.key?.id || undefined,
+      };
+    } catch (err: any) {
+      console.error(`Failed to send WhatsApp document for shop ${shopId}:`, err);
+      return { success: false, error: err?.message || "Failed to send document" };
+    }
+  }
+
+  async sendInvoicePdf(
+    shopId: string,
+    toPhone: string,
+    message: string,
+    pdfBuffer: Buffer,
+    fileName: string
+  ): Promise<{ success: boolean; messageId?: string; error?: string; code?: string }> {
+    const hasSession = await this.hasSavedSession(shopId);
+    if (!hasSession) {
+      return {
+        success: false,
+        code: "NOT_CONNECTED",
+        error: "WhatsApp session is not connected for this shop. Please scan the QR code first.",
+      };
+    }
+
+    const captionFits = message.length <= 1000;
+    if (!captionFits) {
+      const textResult = await this.sendTextMessage(shopId, toPhone, message);
+      if (!textResult.success) {
+        return textResult;
+      }
+    }
+
+    const documentResult = await this.sendDocumentMessage(shopId, toPhone, pdfBuffer, {
+      fileName,
+      mimetype: "application/pdf",
+      caption: captionFits ? message : fileName.replace(/\.pdf$/i, ""),
+    });
+
+    if (!documentResult.success) {
+      return documentResult;
+    }
+
+    return {
+      success: true,
+      messageId: documentResult.messageId,
+    };
   }
 }
 
