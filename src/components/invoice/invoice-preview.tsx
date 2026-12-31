@@ -1116,7 +1116,13 @@ export const InvoicePreview = forwardRef<HTMLDivElement, InvoicePreviewProps>(
               • Multi-page → appears naturally after last content block
           ══════════════════════════════════════════════════════════════════ */}
           <div style={{ borderTop: isThermal ? "1px dashed #000000" : "1px solid #f1f5f9", marginTop: isThermal ? "16px" : "32px", paddingTop: "10px", textAlign: "center" }}>
-            <p style={{ fontSize: "10px", color: "#475569", fontStyle: "italic", margin: 0 }}>
+            <p style={{
+              fontSize: isThermal58 ? "7px" : "8px",
+              color: isThermal ? "#000000" : "#94a3b8",
+              opacity: 0.55,
+              fontStyle: "italic",
+              margin: 0,
+            }}>
               {t("computerGeneratedDisclaimer") || "This is a computer generated document from DukaanKhata.app 03212575665"}
             </p>
           </div>
