@@ -181,7 +181,7 @@ export default function SaleReturnPage() {
   // Payment Methods will be derived from useOfflinePaymentMethods
   const [isPageLoading, setIsPageLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  
+
   // Pagination & Search states
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
@@ -281,7 +281,7 @@ export default function SaleReturnPage() {
   const hasMoreFilterCustomers = displayCustomers.length < customers.length;
 
   const offlinePaymentMethods = useOfflinePaymentMethodsWithBalance() || [];
-  
+
   const paymentMethods = useMemo(() => {
     const list = offlinePaymentMethods.map((item: any) => ({
       id: item.id || item._id,
@@ -530,10 +530,10 @@ export default function SaleReturnPage() {
       }
 
       await SyncEngine.queueOperation(
-        "sale_return_transactions", 
-        "POST", 
-        `/${locale}/api/sale-return-transactions`, 
-        payload, 
+        "sale_return_transactions",
+        "POST",
+        `/${locale}/api/sale-return-transactions`,
+        payload,
         newId
       );
       setShowAddDialog(false);
@@ -607,14 +607,14 @@ export default function SaleReturnPage() {
           balanceDue: balanceDue,
           customerName: customer?.name ?? "",
           paymentMethodName: formatPaymentMethodNames(
-          payload,
-          new Map(paymentMethods.map((p) => [p.id, p.name])),
-          pm?.name ?? "",
-        ),
+            payload,
+            new Map(paymentMethods.map((p) => [p.id, p.name])),
+            pm?.name ?? "",
+          ),
           created_at: existing.created_at || new Date().toISOString(),
           updated_at: new Date().toISOString()
         });
-        
+
         const { updateOfflinePartyBalance } = await import("@/lib/ledger/offline-ledger");
         const oldPaid = Number(existing.paidAmount ?? existing.paid_amount ?? existing.paymentAmount ?? existing.payment_amount ?? 0);
         const oldTotal = Number(existing.totalAmount ?? existing.total_amount ?? 0);
@@ -739,10 +739,10 @@ export default function SaleReturnPage() {
         }
 
         await SyncEngine.queueOperation(
-          "sale_return_transactions", 
-          "DELETE", 
-          `/${locale}/api/sale-return-transactions/${transactionToDelete.id}`, 
-          {}, 
+          "sale_return_transactions",
+          "DELETE",
+          `/${locale}/api/sale-return-transactions/${transactionToDelete.id}`,
+          {},
           transactionToDelete.id
         );
       }
@@ -777,13 +777,13 @@ export default function SaleReturnPage() {
     setFormDate(toHTMLDateString((item as any).raw_date || item.date) || getTodayHTMLDate());
     setFormInvoiceDate(item.invoiceDate ? toHTMLDateString(item.invoiceDate) : "");
     setFormInvoiceNo(item.invoiceNo || "");
-    
+
     // Parse items if they are stored as string (some legacy offline data might be)
     let parsedItems = item.items;
     if (typeof parsedItems === "string") {
-      try { parsedItems = JSON.parse(parsedItems); } catch(e) {}
+      try { parsedItems = JSON.parse(parsedItems); } catch (e) { }
     }
-    
+
     setFormItems(
       parsedItems?.length
         ? parsedItems.map((line: any, index: number) => ({
@@ -947,7 +947,7 @@ export default function SaleReturnPage() {
                     <Trash2 className="w-4 h-4" />
                   </Button>
                 </div>
-                
+
                 <div className="grid grid-cols-1 gap-3">
                   <div className="space-y-1">
                     <Label className="text-xs">{t("selectProduct")}</Label>
@@ -1147,7 +1147,7 @@ export default function SaleReturnPage() {
               <Loader2Icon className="h-8 w-8 animate-spin text-primary" />
             </div>
           )}
-          
+
           {/* Desktop Table View */}
           <div className="hidden md:block overflow-x-auto">
             <Table>
@@ -1170,8 +1170,8 @@ export default function SaleReturnPage() {
                         <SearchIcon className="h-10 w-10 opacity-20" />
                         <p>{searchTerm ? tCommon("noResults") : t("noRecords")}</p>
                         {searchTerm && (
-                          <Button 
-                            variant="link" 
+                          <Button
+                            variant="link"
                             onClick={() => setSearchTerm("")}
                           >
                             {tCommon("clearSearch")}
@@ -1194,9 +1194,9 @@ export default function SaleReturnPage() {
                       <TableCell className="text-right pr-4">
                         <div className="flex items-center justify-end gap-2">
                           {can("sales", "edit_sale_return") && (
-                            <Button 
-                              size="icon" 
-                              variant="ghost" 
+                            <Button
+                              size="icon"
+                              variant="ghost"
                               onClick={() => openEditDialog(item)}
                             >
                               <FilePenIcon className="h-4 w-4" />
@@ -1232,9 +1232,9 @@ export default function SaleReturnPage() {
                 <SearchIcon className="h-10 w-10 opacity-20" />
                 <p>{searchTerm ? tCommon("noResults") : t("noRecords")}</p>
                 {searchTerm && (
-                   <Button variant="link" onClick={() => setSearchTerm("")}>
-                     {tCommon("clearSearch")}
-                   </Button>
+                  <Button variant="link" onClick={() => setSearchTerm("")}>
+                    {tCommon("clearSearch")}
+                  </Button>
                 )}
               </div>
             ) : (
@@ -1260,7 +1260,7 @@ export default function SaleReturnPage() {
             <div className="text-sm text-muted-foreground whitespace-nowrap">
               {tCommon("totalCountLabel", { count: allOfflineTransactions.length })}
             </div>
-            
+
             <div className="flex items-center gap-2">
               <span className="text-sm text-muted-foreground whitespace-nowrap">
                 {tCommon("rowsPerPage")}
@@ -1285,7 +1285,7 @@ export default function SaleReturnPage() {
               </Select>
             </div>
           </div>
-          
+
           {totalPages > 1 && (
             <Pagination
               currentPage={currentPage}
@@ -1357,7 +1357,7 @@ export default function SaleReturnPage() {
             >
               {tCommon("cancel")}
             </Button>
-             <Button variant="destructive" onClick={handleDelete} disabled={isDeleting}>
+            <Button variant="destructive" onClick={handleDelete} disabled={isDeleting}>
               {isDeleting ? tCommon("loading") : tCommon("delete")}
             </Button>
           </DialogFooter>

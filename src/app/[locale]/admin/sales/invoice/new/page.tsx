@@ -61,6 +61,7 @@ import { DatePicker } from "@/components/ui/date-picker";
 import { toHTMLDateString, toSafeISOString, getTodayHTMLDate } from "@/lib/date-utils";
 
 const getTodayDateString = () => getTodayHTMLDate();
+const HIDE_OVERSTOCK_WARNING_KEY = "setting_hideNegativeStockWarning";
 
 export type Product = {
   id: number | string;
@@ -130,6 +131,7 @@ export default function NewInvoicePage() {
   const [shippingCharges, setShippingCharges] = useState<number>(0);
   const [customerNotes, setCustomerNotes] = useState<string>("");
   const [showOverstockDialog, setShowOverstockDialog] = useState(false);
+  const [dontShowOverstockAgain, setDontShowOverstockAgain] = useState(false);
   const [overstockItems, setOverstockItems] = useState<
     { name: string; requested: number; inStock: number }[]
   >([]);
@@ -736,6 +738,15 @@ export default function NewInvoicePage() {
       return;
     }
 
+    const hideOverstockWarning =
+      typeof window !== "undefined" &&
+      localStorage.getItem(HIDE_OVERSTOCK_WARNING_KEY) === "true";
+
+    if (hideOverstockWarning) {
+      executeCreateOrder();
+      return;
+    }
+
     // Check current inventory before saving; POSProduct.quantity is the sale quantity.
     const items: { name: string; requested: number; inStock: number }[] = [];
     setIsCreatingOrder(true);
@@ -787,6 +798,7 @@ export default function NewInvoicePage() {
     }
 
     if (items.length > 0) {
+      setDontShowOverstockAgain(false);
       setOverstockItems(items);
       setShowOverstockDialog(true);
       return;
@@ -812,12 +824,17 @@ export default function NewInvoicePage() {
   };
 
   const handleOverstockConfirm = () => {
+    if (dontShowOverstockAgain && typeof window !== "undefined") {
+      localStorage.setItem(HIDE_OVERSTOCK_WARNING_KEY, "true");
+    }
+    setDontShowOverstockAgain(false);
     setShowOverstockDialog(false);
     setOverstockItems([]);
     executeCreateOrder();
   };
 
   const handleOverstockCancel = () => {
+    setDontShowOverstockAgain(false);
     setOverstockItems([]);
   };
 
@@ -1604,7 +1621,10 @@ export default function NewInvoicePage() {
       {/* Overstock Warning Dialog */}
       <ConfirmDialog
         open={showOverstockDialog}
-        onOpenChange={setShowOverstockDialog}
+        onOpenChange={(open) => {
+          setShowOverstockDialog(open);
+          if (!open) setDontShowOverstockAgain(false);
+        }}
         title={t("overstockWarningTitle")}
         description={
           <div className="space-y-2">
@@ -1617,6 +1637,15 @@ export default function NewInvoicePage() {
               ))}
             </ul>
             <p className="pt-1">{t("overstockWarningProceed")}</p>
+            <label className="flex items-center gap-2 pt-2 cursor-pointer select-none text-sm text-foreground">
+              <input
+                type="checkbox"
+                checked={dontShowOverstockAgain}
+                onChange={(e) => setDontShowOverstockAgain(e.target.checked)}
+                className="h-4 w-4 rounded border-input accent-primary cursor-pointer"
+              />
+              <span>{t("dontShowWarningAgain")}</span>
+            </label>
           </div>
         }
         confirmLabel={t("overstockProceed")}

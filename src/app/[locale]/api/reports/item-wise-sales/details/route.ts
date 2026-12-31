@@ -238,6 +238,21 @@ export async function GET(request: NextRequest) {
         return pId === productId || pId === prodObjId.toString();
       });
 
+      // Compute order subtotal (after item-level discounts) so invoice-level overallDiscount is allocated proportionally
+      const allOrderItems = Array.isArray(order.items) ? order.items : [];
+      const orderSubtotalAfterItemDisc = allOrderItems.reduce((sum: number, oit: any) => {
+        const oQty = Number(oit.quantity) || 0;
+        const oPrice = Number(oit.price ?? oit.sell_price) || 0;
+        const oGross = oQty * oPrice;
+        const oDisc = Number(oit.discount) || 0;
+        const oDiscAmt = (oit.discountType || "value") === "percentage" ? (oGross * oDisc) / 100 : oDisc;
+        return sum + Math.max(0, oGross - Math.min(oDiscAmt, oGross));
+      }, 0);
+      const effectiveOverallDisc = Math.max(
+        0,
+        Math.min(Number(order.overallDiscount) || 0, orderSubtotalAfterItemDisc)
+      );
+
       for (const it of matchedItems) {
         const qty = Number(it.quantity) || 0;
         const price = Number(it.price) || 0;
@@ -245,12 +260,18 @@ export async function GET(request: NextRequest) {
         const discountType = it.discountType || "value";
 
         const lineGross = Math.round(qty * price * 100) / 100;
-        let lineDiscount = 0;
+        let itemDiscount = 0;
         if (discountType === "percentage") {
-          lineDiscount = Math.round(((lineGross * discount) / 100) * 100) / 100;
+          itemDiscount = Math.round(((lineGross * discount) / 100) * 100) / 100;
         } else {
-          lineDiscount = discount;
+          itemDiscount = Math.min(discount, lineGross);
         }
+        const afterItemDisc = Math.max(0, lineGross - itemDiscount);
+        const allocOverallDisc =
+          orderSubtotalAfterItemDisc > 0
+            ? Math.round(((effectiveOverallDisc * afterItemDisc) / orderSubtotalAfterItemDisc) * 100) / 100
+            : 0;
+        const lineDiscount = Math.round((itemDiscount + allocOverallDisc) * 100) / 100;
         const lineRevenue = Math.max(0, Math.round((lineGross - lineDiscount) * 100) / 100);
 
         // Resolve dynamic valuation rate & COGS matching the Inventory Valuation ledger exactly
@@ -407,6 +428,9 @@ export async function GET(request: NextRequest) {
 
     let totalReturnedQty = 0;
     let totalReturnedAmount = 0;
+    let totalReturnedCogs = 0;
+    const avgSoldUnitCost = totalQuantitySold > 0 ? totalCogsSum / totalQuantitySold : 0;
+    const liveProductCost = Number(product.cost_price ?? product.purchase_price) || 0;
 
     for (const ret of matchingReturns) {
       const retDate = ret.date || ret.return_date || ret.created_at;
@@ -423,9 +447,12 @@ export async function GET(request: NextRequest) {
         const qty = Number(it.quantity) || 0;
         const rate = Number(it.rate) || 0;
         const amt = Number(it.amount) || Math.round(qty * rate * 100) / 100;
+        const savedRetCost = Number(it.costPrice ?? it.cost_price) || 0;
+        const retUnitCost = savedRetCost > 0 ? savedRetCost : (avgSoldUnitCost > 0 ? avgSoldUnitCost : liveProductCost);
 
         totalReturnedQty += qty;
         totalReturnedAmount += amt;
+        totalReturnedCogs += qty * retUnitCost;
 
         returnsList.push({
           returnId: ret._id.toString(),
@@ -439,12 +466,18 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    const netQuantitySold = Math.max(0, totalQuantitySold - totalReturnedQty);
-    const finalNetRevenue = Math.max(0, totalNetRevenue - totalReturnedAmount);
-    const avgUnitCost = totalQuantitySold > 0 ? (totalCogsSum / totalQuantitySold) : 0;
-    const finalNetCogs = Math.round(netQuantitySold * avgUnitCost * 100) / 100;
+    // Signed accounting values (allow negative when only returns or returns > sales in period)
+    const netQuantitySold = Math.round((totalQuantitySold - totalReturnedQty) * 1000) / 1000;
+    const finalNetRevenue = Math.round((totalNetRevenue - totalReturnedAmount) * 100) / 100;
+    const finalNetCogs = Math.round((totalCogsSum - totalReturnedCogs) * 100) / 100;
     const finalNetProfit = Math.round((finalNetRevenue - finalNetCogs) * 100) / 100;
     const finalProfitMargin = finalNetRevenue > 0 ? Math.round(((finalNetProfit / finalNetRevenue) * 100) * 10) / 10 : 0;
+    const avgUnitCost =
+      totalQuantitySold > 0
+        ? avgSoldUnitCost
+        : totalReturnedQty > 0
+        ? totalReturnedCogs / totalReturnedQty
+        : liveProductCost;
 
     // Ensure oldest to latest sorting (start date invoice first)
     salesList.sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
@@ -474,7 +507,14 @@ export async function GET(request: NextRequest) {
         totalCogs: finalNetCogs,
         totalProfit: finalNetProfit,
         profitMargin: finalProfitMargin,
-        avgSellingPrice: netQuantitySold > 0 ? Math.round((finalNetRevenue / netQuantitySold) * 100) / 100 : 0,
+        avgSellingPrice:
+          netQuantitySold > 0
+            ? Math.round((finalNetRevenue / netQuantitySold) * 100) / 100
+            : totalQuantitySold > 0
+            ? Math.round((totalNetRevenue / totalQuantitySold) * 100) / 100
+            : totalReturnedQty > 0
+            ? Math.round((totalReturnedAmount / totalReturnedQty) * 100) / 100
+            : 0,
         avgCostPrice: Math.round(avgUnitCost * 100) / 100,
       },
       sales: salesList,

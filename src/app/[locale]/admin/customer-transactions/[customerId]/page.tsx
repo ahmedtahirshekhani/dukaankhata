@@ -1,16 +1,21 @@
 "use client";
 
-import { useEffect, useState, useMemo, useCallback } from "react";
-import Link from "next/link";
+import { useEffect, useState, useMemo, useCallback, useRef } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { StatCard } from "@/components/dashboard/stat-card";
 import { DataTable, ColumnDef } from "@/components/ui/data-table";
-import { ArrowLeft, Loader2Icon, Receipt, ArrowRightLeft, TrendingUp, TrendingDown } from "lucide-react";
+import { ArrowLeft, Loader2, Printer, Receipt, ArrowRightLeft, TrendingUp, TrendingDown } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
-import { formatCurrency, formatStatementDate } from "@/lib/utils";
+import { capitalizeShopName, formatCurrency, formatStatementDate } from "@/lib/utils";
+import { ReportPdfHeader, ReportPdfKpi, ReportPdfMetaItem } from "@/components/reports/report-pdf-header";
+import { ReportPdfModal } from "@/components/reports/report-pdf-modal";
+import { PdfTable, PdfTableColumn, PdfTableFooterCell } from "@/components/reports/pdf-table";
+import { exportReportToPdf } from "@/lib/report-pdf-generator";
+import { getUomShortcut } from "@/lib/uom";
+import { toast } from "sonner";
 
 type StatementTransaction = {
   id: string;
@@ -54,6 +59,7 @@ export default function CustomerTransactionsDetailPage() {
   const locale = useLocale();
   const tDash = useTranslations("dashboard");
   const tStatement = useTranslations("accountStatement");
+  const tCommon = useTranslations("common");
   const customerId =
     typeof params?.customerId === "string"
       ? params.customerId
@@ -67,6 +73,36 @@ export default function CustomerTransactionsDetailPage() {
   const [summary, setSummary] = useState<StatementSummary | null>(null);
   const [customerName, setCustomerName] = useState<string>("");
   const [searchTerm, setSearchTerm] = useState<string>("");
+  const [exportingPdf, setExportingPdf] = useState(false);
+  const reportRef = useRef<HTMLDivElement>(null);
+  const [branding, setBranding] = useState({
+    name: "",
+    address: "",
+    phone: "",
+    email: "",
+    logo: null as string | null,
+  });
+
+  useEffect(() => {
+    const loadBranding = async () => {
+      try {
+        const res = await fetch(`/${locale}/api/configuration/assets`);
+        if (res.ok) {
+          const data = await res.json();
+          setBranding({
+            name: capitalizeShopName(data.companyName || ""),
+            address: data.companyAddress || "",
+            phone: data.companyPhone || "",
+            email: data.companyEmail || "",
+            logo: data.companyLogo || null,
+          });
+        }
+      } catch (err) {
+        console.error("Failed to load branding", err);
+      }
+    };
+    loadBranding();
+  }, [locale]);
 
   useEffect(() => {
     const fetchData = async () => {
@@ -148,6 +184,224 @@ export default function CustomerTransactionsDetailPage() {
   const totalCredit = useMemo(() => {
     return transactions.reduce((sum, t) => sum + (t.credit || 0), 0);
   }, [transactions]);
+
+  const formatTxnDate = useCallback((row: StatementTransaction) => {
+    if (row.id === "opening_balance") {
+      const d = new Date(row.dateTime);
+      if (!row.dateTime || isNaN(d.getTime()) || d.getFullYear() <= 1970) {
+        return "-";
+      }
+    }
+    return formatStatementDate(row.dateTime);
+  }, []);
+
+  const handleExportPdf = useCallback(async () => {
+    if (transactions.length === 0) {
+      toast.error(tStatement("noTransactions") || "No transactions found");
+      return;
+    }
+
+    setExportingPdf(true);
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      if (!reportRef.current) return;
+
+      const safeName = (customerName || "Customer").replace(/[^\w\-]+/g, "-");
+      await exportReportToPdf({
+        element: reportRef.current,
+        filename: `party-transactions-${safeName}.pdf`,
+        watermarkText: tCommon("pdfWatermarkText"),
+      });
+    } catch (err) {
+      console.error("Failed to generate PDF:", err);
+      toast.error(tCommon("error") || "Failed to generate PDF");
+    } finally {
+      setExportingPdf(false);
+    }
+  }, [transactions.length, customerName, tStatement, tCommon]);
+
+  const pdfColumns: PdfTableColumn<StatementTransaction>[] = useMemo(
+    () => [
+      {
+        id: "date",
+        header: tStatement("date") || "Date",
+        width: "85px",
+        align: "center",
+        render: (row) => formatTxnDate(row),
+      },
+      {
+        id: "voucher",
+        header: tStatement("voucher") || "Voucher",
+        width: "75px",
+        align: "center",
+        render: (row) => row.orderId || "-",
+      },
+      {
+        id: "type",
+        header: tStatement("type") || "Type",
+        width: "75px",
+        align: "center",
+        render: (row) => getTransactionType(row.type),
+      },
+      {
+        id: "description",
+        header: tStatement("descriptionItems") || "Description / Items",
+        align: "left",
+        render: (row) => {
+          const hasItems = row.items && row.items.length > 0;
+          return (
+            <div>
+              <div className="font-semibold text-slate-900">{row.description}</div>
+              {hasItems && (
+                <div className="text-[9.5px] text-slate-600 mt-0.5 space-y-0.5">
+                  {row.items?.map((item, itemIdx) => (
+                    <div key={itemIdx}>• {item.name}</div>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        },
+      },
+      {
+        id: "qty",
+        header: tStatement("qty") || "Qty",
+        width: "50px",
+        align: "center",
+        render: (row) => {
+          const hasItems = row.items && row.items.length > 0;
+          return hasItems ? (
+            <div className="space-y-0.5">
+              {row.items?.map((item, itemIdx) => (
+                <div key={itemIdx}>
+                  {item.quantity} {getUomShortcut((item as { uom?: string; unit?: string }).uom || (item as { uom?: string; unit?: string }).unit) || ""}
+                </div>
+              ))}
+            </div>
+          ) : (
+            "-"
+          );
+        },
+      },
+      {
+        id: "rate",
+        header: tStatement("rate") || "Rate",
+        width: "75px",
+        align: "right",
+        render: (row) => {
+          const hasItems = row.items && row.items.length > 0;
+          return hasItems ? (
+            <div className="space-y-0.5">
+              {row.items?.map((item, itemIdx) => (
+                <div key={itemIdx}>{formatCurrency(item.price)}</div>
+              ))}
+            </div>
+          ) : (
+            "-"
+          );
+        },
+      },
+      {
+        id: "amount",
+        header: tStatement("amount") || "Amount",
+        width: "80px",
+        align: "right",
+        render: (row) => {
+          const hasItems = row.items && row.items.length > 0;
+          return hasItems ? (
+            <div className="space-y-0.5">
+              {row.items?.map((item, itemIdx) => (
+                <div key={itemIdx}>{formatCurrency(item.amount)}</div>
+              ))}
+            </div>
+          ) : (
+            "-"
+          );
+        },
+      },
+      {
+        id: "debit",
+        header: tStatement("debit") || "Debit",
+        width: "90px",
+        align: "right",
+        render: (row) => (row.debit ? formatCurrency(row.debit) : "-"),
+      },
+      {
+        id: "credit",
+        header: tStatement("credit") || "Credit",
+        width: "90px",
+        align: "right",
+        render: (row) => (row.credit ? formatCurrency(row.credit) : "-"),
+      },
+      {
+        id: "balance",
+        header: tStatement("balance") || "Balance",
+        width: "100px",
+        align: "right",
+        render: (row) => (
+          <span className={getBalanceColor(row.balance)}>
+            {formatCurrency(row.balance)}
+          </span>
+        ),
+      },
+    ],
+    [tStatement, getTransactionType, formatTxnDate]
+  );
+
+  const pdfFooterCells: PdfTableFooterCell[] = useMemo(
+    () => [
+      {
+        content: "TOTAL",
+        colSpan: 7,
+        align: "right",
+      },
+      {
+        content: formatCurrency(totalDebit),
+        align: "right",
+      },
+      {
+        content: formatCurrency(totalCredit),
+        align: "right",
+      },
+      {
+        content: (
+          <span className={getBalanceColor(summary?.currentBalance || 0)}>
+            {formatCurrency(summary?.currentBalance || 0)}
+          </span>
+        ),
+        align: "right",
+      },
+    ],
+    [totalDebit, totalCredit, summary?.currentBalance]
+  );
+
+  const pdfKpis: ReportPdfKpi[] = useMemo(() => {
+    if (!summary) return [];
+    return [
+      {
+        label: `${tStatement("totalOrders") || "Total Orders"} + ${tStatement("openingBalance") || "Opening Balance"}`,
+        value: formatCurrency((summary.totalOrders || 0) + (summary.openingBalance || 0)),
+      },
+      {
+        label: tStatement("totalPayments") || "Total Payments",
+        value: formatCurrency((summary.totalPaymentsIn ?? summary.totalPayments ?? 0) - (summary.totalPaymentsOut ?? 0)),
+      },
+      { label: tStatement("totalDebit") || "Total Debit", value: formatCurrency(totalDebit) },
+      { label: tStatement("totalCredit") || "Total Credit", value: formatCurrency(totalCredit) },
+      {
+        label: tStatement("currentBalance") || "Current Balance",
+        value: formatCurrency(summary.currentBalance),
+        highlight: true,
+      },
+    ];
+  }, [summary, totalDebit, totalCredit, tStatement]);
+
+  const pdfMetaItems: ReportPdfMetaItem[] = useMemo(() => {
+    return [
+      { label: tStatement("customer") || "Party", value: customerName || "-" },
+      { label: "Party ID", value: customerId || "-" },
+    ];
+  }, [customerName, customerId, tStatement]);
 
   // DataTable Columns Definition
   const columns: ColumnDef<StatementTransaction>[] = useMemo(
@@ -385,18 +639,35 @@ export default function CustomerTransactionsDetailPage() {
 
   return (
     <div className="flex flex-col gap-4 sm:gap-6">
-      <div className="flex items-center gap-3">
-        <Button variant="outline" size="icon" className="h-8 w-8 rounded-full" onClick={() => router.back()}>
-          <ArrowLeft className="h-4 w-4" />
-        </Button>
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-            {customerName || (tDash("customer") || "Customer")}
-          </h1>
-          <p className="text-xs sm:text-sm text-slate-600 font-medium">
-            {tDash("customerTransactionsToDate") || "Party transactions to date"}
-          </p>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <Button variant="outline" size="icon" className="h-8 w-8 rounded-full" onClick={() => router.back()}>
+            <ArrowLeft className="h-4 w-4" />
+          </Button>
+          <div>
+            <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+              {customerName || (tDash("customer") || "Customer")}
+            </h1>
+            <p className="text-xs sm:text-sm text-slate-600 font-medium">
+              {tDash("customerTransactionsToDate") || "Party transactions to date"}
+            </p>
+          </div>
         </div>
+        {transactions.length > 0 && (
+          <Button
+            size="sm"
+            onClick={handleExportPdf}
+            disabled={exportingPdf}
+            className="h-8 text-xs px-3 gap-1.5 bg-sky-500 hover:bg-sky-600 text-white shadow-none w-full sm:w-auto"
+          >
+            {exportingPdf ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Printer className="h-3.5 w-3.5" />
+            )}
+            <span>{tStatement("downloadPdf") || tCommon("downloadPdf") || "Download PDF"}</span>
+          </Button>
+        )}
       </div>
 
       {summary && (
@@ -462,6 +733,31 @@ export default function CustomerTransactionsDetailPage() {
           </Card>
         )}
       </div>
+
+      <ReportPdfModal
+        isOpen={exportingPdf}
+        onOpenChange={setExportingPdf}
+        title="PDF Report Preview"
+        description="Preparing & downloading your party transactions PDF..."
+        reportRef={reportRef}
+        width="1050px"
+        isPortrait={false}
+      >
+        <ReportPdfHeader
+          branding={branding}
+          title={tStatement("title") || "PARTY STATEMENT"}
+          periodLabel={tDash("customerTransactionsToDate") || "Party transactions to date"}
+          metaItems={pdfMetaItems}
+          kpis={pdfKpis}
+        />
+
+        <PdfTable
+          columns={pdfColumns}
+          data={transactions}
+          footerCells={pdfFooterCells}
+          emptyMessage={tStatement("noTransactions") || "No transactions found"}
+        />
+      </ReportPdfModal>
     </div>
   );
 }
