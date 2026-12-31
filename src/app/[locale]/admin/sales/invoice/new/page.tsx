@@ -2,7 +2,7 @@
 
 export const dynamic = "force-dynamic";
 
-import React, { useRef, useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import { useTranslations, useLocale } from "next-intl";
 import { useSession } from "next-auth/react";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -26,7 +26,6 @@ import {
 } from "@/components/ui/select";
 import { InvoicePreviewDialog } from "@/components/invoice/invoice-preview-dialog";
 import {
-  InvoicePreview,
   type InvoiceProduct,
   type InvoiceCharge,
 } from "@/components/invoice/invoice-preview";
@@ -34,12 +33,6 @@ import { ConfirmDialog } from "@/components/dialogs/confirm-dialog";
 import { ErrorDialog } from "@/components/dialogs/error-dialog";
 import { PartyDropdown } from "@/components/dropdown/party-dropdown";
 import { calculateLineTotal } from "@/lib/invoice/calculations";
-import {
-  EMPTY_SOCIAL_PROFILES,
-  parseSocialProfiles,
-  socialProfilesStorageKey,
-  type SocialProfiles,
-} from "@/lib/invoice/social-profiles";
 import { XIcon, Loader2Icon, ArrowLeftIcon } from "lucide-react";
 import {
   InvoicePaymentLines,
@@ -54,7 +47,6 @@ import {
 } from "@/lib/payment-methods/payment-splits";
 import { SyncEngine } from "@/lib/sync/sync-engine";
 import { updateOfflinePartyBalance } from "@/lib/ledger/offline-ledger";
-import { useOfflinePaymentMethods } from "@/lib/hooks/useOfflineData";
 import { generateReferenceNumber, setDateToCurrentTime } from "@/lib/utils";
 
 import { DatePicker } from "@/components/ui/date-picker";
@@ -107,7 +99,6 @@ export default function NewInvoicePage() {
   const locale = useLocale();
 
   const { data: session } = useSession();
-  const paymentMethods = useOfflinePaymentMethods() || [];
   const [selectedProducts, setSelectedProducts] = useState<POSProduct[]>([]);
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(
     null,
@@ -159,16 +150,6 @@ export default function NewInvoicePage() {
     companyName: string;
     customerNotes: string;
   } | null>(null);
-  const [isSendingWhatsApp, setIsSendingWhatsApp] = useState(false);
-  const invoiceShareRef = useRef<HTMLDivElement | null>(null);
-  const [shareCompanyLogo, setShareCompanyLogo] = useState<string | null>(null);
-  const [shareCompanyAddress, setShareCompanyAddress] = useState("");
-  const [shareCompanyPhone, setShareCompanyPhone] = useState("");
-  const [shareCompanyEmail, setShareCompanyEmail] = useState("");
-  const [shareSocialProfiles, setShareSocialProfiles] = useState<SocialProfiles>({
-    ...EMPTY_SOCIAL_PROFILES,
-  });
-
   const [paymentLines, setPaymentLines] = useState<InvoicePaymentLine[]>([
     createPaymentLine({ key: "pay_1" }),
   ]);
@@ -334,52 +315,6 @@ export default function NewInvoicePage() {
       prev === "" ? t("thanksForYourBusiness") : prev,
     );
   }, [t]);
-
-  useEffect(() => {
-    const loadShareBranding = async () => {
-      try {
-        const tenantInfo =
-          typeof window !== "undefined" ? localStorage.getItem("tenant_info") : null;
-        const wsId = tenantInfo
-          ? JSON.parse(tenantInfo).userId
-          : (session?.user as any)?.id || "";
-
-        if (typeof window !== "undefined") {
-          setShareCompanyLogo(localStorage.getItem(`companyLogo_${wsId}`));
-          setShareCompanyAddress(localStorage.getItem(`companyAddress_${wsId}`) || "");
-          setShareCompanyPhone(localStorage.getItem(`companyPhone_${wsId}`) || "");
-          setShareCompanyEmail(localStorage.getItem(`companyEmail_${wsId}`) || "");
-          setShareSocialProfiles(
-            parseSocialProfiles(localStorage.getItem(socialProfilesStorageKey(wsId))),
-          );
-        }
-
-        const res = await fetch(`/${locale}/api/configuration/assets`);
-        if (!res.ok) return;
-        const data = await res.json();
-        const socialProfiles = parseSocialProfiles(data.socialProfiles);
-        setShareCompanyLogo(data.companyLogo || null);
-        setShareCompanyAddress(data.companyAddress || "");
-        setShareCompanyPhone(data.companyPhone || "");
-        setShareCompanyEmail(data.companyEmail || "");
-        setShareSocialProfiles(socialProfiles);
-        if (typeof window !== "undefined") {
-          localStorage.setItem(
-            socialProfilesStorageKey(wsId),
-            JSON.stringify(socialProfiles),
-          );
-        }
-      } catch (err) {
-        console.error("Failed to load invoice share branding", err);
-      }
-    };
-
-    loadShareBranding();
-    window.addEventListener("companyDetailsUpdated", loadShareBranding);
-    return () => {
-      window.removeEventListener("companyDetailsUpdated", loadShareBranding);
-    };
-  }, [locale, session]);
 
   const generateInvoiceNo = () => {
     setInvoiceNo(generateReferenceNumber("INV"));
@@ -836,101 +771,6 @@ export default function NewInvoicePage() {
   const handleOverstockCancel = () => {
     setDontShowOverstockAgain(false);
     setOverstockItems([]);
-  };
-
-  const normalizeWhatsAppNumber = (phone?: string) => {
-    if (!phone) return "";
-    let normalized = phone.replace(/[^\d+]/g, "");
-
-    if (normalized.startsWith("0")) {
-      normalized = `+92${normalized.slice(1)}`;
-    } else if (!normalized.startsWith("+") && normalized.startsWith("92")) {
-      normalized = `+${normalized}`;
-    } else if (!normalized.startsWith("+")) {
-      normalized = `+${normalized}`;
-    }
-
-    return normalized;
-  };
-
-  const getWhatsAppNumberForLink = () => {
-    const phone = normalizeWhatsAppNumber(createdOrderShareData?.phone);
-    return phone.replace(/\D/g, "");
-  };
-
-  const getWhatsAppLink = () => {
-    if (!createdOrderShareData) return "";
-    const normalizedNumber = getWhatsAppNumberForLink();
-    if (!normalizedNumber) return "";
-
-    const message = t("whatsappOrderMessage", {
-      customerName: createdOrderShareData.customerName || t("customer"),
-      invoiceNo: createdOrderShareData.invoiceNo,
-      currency: t("currencySymbol"),
-      total: Math.floor(createdOrderShareData.total),
-    });
-
-    return `https://wa.me/${normalizedNumber}?text=${encodeURIComponent(message)}`;
-  };
-
-  const handleSendInvoicePdfOnWhatsApp = async () => {
-    if (!createdOrderShareData || !invoiceShareRef.current) return;
-
-    const whatsappNumber = getWhatsAppNumberForLink();
-    if (!whatsappNumber) return;
-
-    setIsSendingWhatsApp(true);
-    try {
-      const mod = await import("html2pdf.js");
-      const html2pdf = (mod as any).default || mod;
-
-      const pdfBlob: Blob = await html2pdf()
-        .set({
-          margin: 10,
-          filename: `${createdOrderShareData.invoiceNo}.pdf`,
-          image: { type: "jpeg", quality: 0.98 },
-          html2canvas: { scale: 2, useCORS: true },
-          jsPDF: { unit: "mm", format: "a4", orientation: "portrait" },
-        })
-        .from(invoiceShareRef.current)
-        .outputPdf("blob");
-
-      const message = t("whatsappOrderMessage", {
-        customerName: createdOrderShareData.customerName || t("customer"),
-        invoiceNo: createdOrderShareData.invoiceNo,
-        currency: t("currencySymbol"),
-        total: Math.floor(createdOrderShareData.total),
-      });
-
-      const pdfFile = new File(
-        [pdfBlob],
-        `${createdOrderShareData.invoiceNo}.pdf`,
-        {
-          type: "application/pdf",
-        },
-      );
-
-      if (
-        typeof navigator !== "undefined" &&
-        navigator.share &&
-        typeof navigator.canShare === "function" &&
-        navigator.canShare({ files: [pdfFile] })
-      ) {
-        await navigator.share({
-          files: [pdfFile],
-          title: createdOrderShareData.invoiceNo,
-          text: message,
-        });
-        return;
-      }
-
-      const whatsappLink = `https://wa.me/${whatsappNumber}?text=${encodeURIComponent(message)}`;
-      window.open(whatsappLink, "_blank", "noopener,noreferrer");
-    } catch (error) {
-      console.error("Failed to send invoice PDF on WhatsApp:", error);
-    } finally {
-      setIsSendingWhatsApp(false);
-    }
   };
 
   const handleCreateOrder = async (paymentDetails: {
@@ -1655,52 +1495,6 @@ export default function NewInvoicePage() {
         variant="warning"
       />
 
-      {createdOrderShareData && (
-        <div className="hidden" aria-hidden>
-          <InvoicePreview
-            ref={invoiceShareRef}
-            invoiceNo={createdOrderShareData.invoiceNo}
-            customer={{
-              name: createdOrderShareData.customerName,
-              email: createdOrderShareData.customerEmail,
-              phone: createdOrderShareData.phone,
-            }}
-            saleDate={createdOrderShareData.saleDate}
-            dueDate={createdOrderShareData.dueDate}
-            products={createdOrderShareData.products}
-            subtotal={createdOrderShareData.subtotal}
-            charges={createdOrderShareData.charges}
-            overallDiscount={createdOrderShareData.overallDiscount}
-            shippingCharges={createdOrderShareData.shippingCharges}
-            total={createdOrderShareData.total}
-            noPaymentAtAll={createdOrderShareData.noPaymentAtAll}
-            paidAmount={createdOrderShareData.paidAmount}
-            paidDate={createdOrderShareData.paidDate}
-            paymentSplits={createdOrderShareData.paymentSplits?.map((split) => {
-              const methodDoc = paymentMethods.find(
-                (method: any) =>
-                  String(method.id || method._id) === String(split.method),
-              );
-              return {
-                ...split,
-                methodName:
-                  methodDoc?.name ||
-                  methodDoc?.bank_name ||
-                  methodDoc?.bankName ||
-                  split.method,
-              };
-            })}
-            companyName={createdOrderShareData.companyName}
-            companyLogo={shareCompanyLogo}
-            companyAddress={shareCompanyAddress}
-            companyPhone={shareCompanyPhone}
-            companyEmail={shareCompanyEmail}
-            socialProfiles={shareSocialProfiles}
-            customerNotes={createdOrderShareData.customerNotes}
-          />
-        </div>
-      )}
-
       <InvoicePreviewDialog
         open={showInvoicePreview}
         onOpenChange={(isOpen) => {
@@ -1749,9 +1543,6 @@ export default function NewInvoicePage() {
         total={finalTotal}
         companyName={session?.user?.company || session?.user?.name || ""}
         customerNotes={customerNotes}
-        onWhatsApp={handleSendInvoicePdfOnWhatsApp}
-        disableWhatsApp={!getWhatsAppLink()}
-        isSendingWhatsApp={isSendingWhatsApp}
         initialPayment={{
           method: paymentSplits[0]?.method || "cash",
           paid_amount: receivedAmount,

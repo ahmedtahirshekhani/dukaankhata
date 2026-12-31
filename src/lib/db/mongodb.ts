@@ -39,7 +39,9 @@ function initMongoClientPromise(): Promise<MongoClient> {
 }
 
 if (process.env.NODE_ENV === "development") {
-  global._mongoClientPromise = initMongoClientPromise();
+  if (!global._mongoClientPromise) {
+    global._mongoClientPromise = initMongoClientPromise();
+  }
   clientPromise = global._mongoClientPromise;
 } else {
   client = new MongoClient(uri, options);
@@ -48,6 +50,25 @@ if (process.env.NODE_ENV === "development") {
 
 // Export a module-scoped MongoClient promise
 export default clientPromise;
+
+export async function getMongoClient(): Promise<MongoClient> {
+  if (process.env.NODE_ENV === "development") {
+    if (!global._mongoClientPromise) {
+      global._mongoClientPromise = initMongoClientPromise();
+    }
+    try {
+      const connectedClient = await global._mongoClientPromise;
+      clientPromise = global._mongoClientPromise;
+      return connectedClient;
+    } catch (err) {
+      global._mongoClientPromise = initMongoClientPromise();
+      clientPromise = global._mongoClientPromise;
+      return clientPromise;
+    }
+  }
+
+  return clientPromise;
+}
 
 // Database name
 const DB_NAME = process.env.MONGODB_DB_NAME || "dukaankhata";
@@ -66,22 +87,7 @@ export async function ensureIndexes() {
 
 // Helper function to get database with auto-reconnect fallback
 export async function getDatabase(): Promise<Db> {
-  let activeClient: MongoClient;
-  try {
-    if (process.env.NODE_ENV === "development" && !global._mongoClientPromise) {
-      global._mongoClientPromise = initMongoClientPromise();
-      clientPromise = global._mongoClientPromise;
-    }
-    activeClient = await (global._mongoClientPromise || clientPromise);
-  } catch (err) {
-    if (process.env.NODE_ENV === "development") {
-      global._mongoClientPromise = initMongoClientPromise();
-      clientPromise = global._mongoClientPromise;
-      activeClient = await clientPromise;
-    } else {
-      throw err;
-    }
-  }
+  const activeClient = await getMongoClient();
 
   if (!global._mongoIndexesCreated) {
     ensureIndexes();
@@ -140,6 +146,7 @@ export const COLLECTIONS = {
   WHATSAPP_AUTH_KEYS: "whatsapp_auth_keys",
   WHATSAPP_CAMPAIGNS: "whatsapp_campaigns",
   WHATSAPP_CAMPAIGN_LOGS: "whatsapp_campaign_logs",
+  INVOICE_SHARE_PDFS: "invoice_share_pdfs",
   STOCK_ADJUSTMENTS: "stock_adjustments",
   CASH_ADJUSTMENTS: "cash_adjustments",
 } as const;
@@ -342,6 +349,8 @@ export async function createIndexes() {
     await safeIndex(COLLECTIONS.WHATSAPP_CAMPAIGNS, { shop_id: 1, created_at: -1 });
     await safeIndex(COLLECTIONS.WHATSAPP_CAMPAIGN_LOGS, { shop_id: 1, customer_id: 1 });
     await safeIndex(COLLECTIONS.WHATSAPP_CAMPAIGN_LOGS, { campaign_id: 1, sent_at: -1 });
+    await safeIndex(COLLECTIONS.INVOICE_SHARE_PDFS, { token: 1 }, { unique: true });
+    await safeIndex(COLLECTIONS.INVOICE_SHARE_PDFS, { expires_at: 1 }, { expireAfterSeconds: 0 });
     await safeIndex(COLLECTIONS.PARTIES, { user_id: 1, last_marketing_sent_at: 1 });
 
     // Cash adjustments collection indexes

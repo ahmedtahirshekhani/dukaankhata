@@ -1,7 +1,8 @@
 import { ObjectId } from "mongodb";
-import clientPromise, {
+import {
   COLLECTIONS,
   getCollection,
+  getMongoClient,
   toObjectId,
   isValidObjectId,
 } from "@/lib/db/mongodb";
@@ -117,7 +118,7 @@ export async function appendPartyLedgerEntry(
     };
   }
 
-  const client = await clientPromise;
+  const client = await getMongoClient();
   const session = client.startSession();
 
   try {

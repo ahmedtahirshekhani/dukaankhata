@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useRef, useEffect } from "react";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import {
   Dialog,
   DialogContent,
@@ -39,6 +39,17 @@ import {
   type SocialProfiles,
 } from "@/lib/invoice/social-profiles";
 import { useOfflinePaymentMethods } from "@/lib/hooks/useOfflineData";
+import { calculateLineTotal } from "@/lib/invoice/calculations";
+import {
+  buildInvoiceWhatsAppMessage,
+  formatWhatsAppMoney,
+} from "@/lib/invoice/whatsapp-message";
+import {
+  downloadPdf,
+  shareInvoicePdfFile,
+} from "@/lib/invoice/send-whatsapp-invoice";
+import { didReuseWhatsAppTab, openWhatsAppChat, reserveWhatsAppWindow } from "@/lib/whatsapp";
+import { getUomShortcut } from "@/lib/uom";
 
 export const normalizeWhatsAppNumber = (phone?: string) => {
   if (!phone) return "";
@@ -74,6 +85,35 @@ function getThermalWidthMm(format: PrintFormat): 58 | 80 {
 
 function getThermalPreviewPx(format: PrintFormat): number {
   return format === "thermal58" ? 220 : 320;
+}
+
+function getInvoicePdfOptions(format: PrintFormat, filename: string) {
+  switch (format) {
+    case "thermal":
+    case "thermal58":
+    case "thermal80":
+      return getThermalPdfOptions(
+        format === "thermal" ? "thermal80" : format,
+        filename,
+      );
+    case "letter":
+      return {
+        margin: 10,
+        filename,
+        image: { type: "jpeg" as const, quality: 0.98 },
+        html2canvas: { scale: 2 },
+        jsPDF: { unit: "mm" as const, format: "letter" as const, orientation: "portrait" as const },
+      };
+    case "a4":
+    default:
+      return {
+        margin: 10,
+        filename,
+        image: { type: "jpeg" as const, quality: 0.98 },
+        html2canvas: { scale: 2 },
+        jsPDF: { unit: "mm" as const, format: "a4" as const, orientation: "portrait" as const },
+      };
+  }
 }
 
 function getThermalPdfOptions(format: PrintFormat, filename: string) {
@@ -394,6 +434,7 @@ export function InvoicePreviewDialog({
 }: InvoicePreviewDialogProps) {
   const t = useTranslations("invoice");
   const tCommon = useTranslations("common");
+  const locale = useLocale();
   const paymentMethods = useOfflinePaymentMethods() || [];
 
   const [noPaymentAtAll, setNoPaymentAtAll] = useState(
@@ -441,6 +482,7 @@ export function InvoicePreviewDialog({
   const [isPrinting, setIsPrinting] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);
   const [internalSendingWhatsApp, setInternalSendingWhatsApp] = useState(false);
+  const [pendingWhatsAppPdf, setPendingWhatsAppPdf] = useState<File | null>(null);
   const isSendingWhatsAppFinal = isSendingWhatsApp || internalSendingWhatsApp;
   const [zoomLevel, setZoomLevel] = useState(0.65);
 
@@ -639,42 +681,17 @@ export function InvoicePreviewDialog({
     try {
       const mod = await import("html2pdf.js");
       const html2pdf = mod.default || mod;
+      const filename =
+        printFormat === "letter"
+          ? `${invoiceNo || "preview"}_letter.pdf`
+          : isThermalPrintFormat(printFormat)
+            ? `${invoiceNo || "preview"}_receipt.pdf`
+            : `${invoiceNo || "preview"}_a4.pdf`;
 
-      let opt: any;
-
-      switch (printFormat) {
-        case "thermal":
-        case "thermal58":
-        case "thermal80":
-          opt = getThermalPdfOptions(
-            printFormat === "thermal" ? "thermal80" : printFormat,
-            `${invoiceNo || "preview"}_receipt.pdf`,
-          );
-          break;
-        case "letter":
-          // US Letter size
-          opt = {
-            margin: 10,
-            filename: `${invoiceNo || "preview"}_letter.pdf`,
-            image: { type: "jpeg", quality: 0.98 },
-            html2canvas: { scale: 2 },
-            jsPDF: { unit: "mm", format: "letter", orientation: "portrait" },
-          };
-          break;
-        case "a4":
-        default:
-          // A4 size (default)
-          opt = {
-            margin: 10,
-            filename: `${invoiceNo || "preview"}_a4.pdf`,
-            image: { type: "jpeg", quality: 0.98 },
-            html2canvas: { scale: 2 },
-            jsPDF: { unit: "mm", format: "a4", orientation: "portrait" },
-          };
-          break;
-      }
-
-      await html2pdf().set(opt).from(invoiceRef.current).save();
+      await html2pdf()
+        .set(getInvoicePdfOptions(printFormat, filename) as any)
+        .from(invoiceRef.current)
+        .save();
     } catch (error) {
       console.error("Download error:", error);
     } finally {
@@ -724,6 +741,12 @@ export function InvoicePreviewDialog({
     };
   }, [customer, open]);
 
+  useEffect(() => {
+    if (!open) {
+      setPendingWhatsAppPdf(null);
+    }
+  }, [open]);
+
   const targetWhatsAppPhone = normalizeWhatsAppNumber(resolvedPhone);
 
   const handleDefaultWhatsApp = async () => {
@@ -732,6 +755,7 @@ export function InvoicePreviewDialog({
     // 1. Resolve phone number directly and with DB fallback
     let rawPhone = resolvedPhone || customer?.phone || (customer as any)?.phone_number || (customer as any)?.mobile || (customer as any)?.whatsapp || "";
     let normalized = normalizeWhatsAppNumber(rawPhone);
+    const reservedWhatsAppWindow = normalized ? null : reserveWhatsAppWindow();
 
     if (!normalized) {
       try {
@@ -760,6 +784,7 @@ export function InvoicePreviewDialog({
     }
 
     if (!normalized) {
+      reservedWhatsAppWindow?.close();
       toast.error(
         t("whatsappMissingPartyNotice") ||
           "Is customer ka WhatsApp number add nahi hai. Pehle Party page se WhatsApp number add karein."
@@ -767,62 +792,140 @@ export function InvoicePreviewDialog({
       return;
     }
 
-    const message = t("whatsappOrderMessage", {
-      customerName: customer?.name || t("customer") || "Customer",
+    const currency = t("currencySymbol") || "Rs.";
+    const remainingBalance = Math.max(0, (total || 0) - (paidAmount || 0));
+    const thanks = t("thanksForYourBusiness") || "Thanks for your business";
+    const notes = (customerNotes || "").trim();
+    const formattedSaleDate = (() => {
+      if (!saleDate) return "";
+      const parsed = new Date(saleDate);
+      if (Number.isNaN(parsed.getTime())) return saleDate;
+      return parsed.toLocaleDateString("en-US", {
+        timeZone: "Asia/Karachi",
+        year: "numeric",
+        month: "long",
+        day: "2-digit",
+      });
+    })();
+    const message = buildInvoiceWhatsAppMessage({
+      greeting:
+        locale === "ur"
+          ? `السلام علیکم ${customer?.name || t("customer")}،`
+          : locale === "ru"
+            ? `Assalam o Alaikum ${customer?.name || t("customer")},`
+            : `Hello ${customer?.name || t("customer")},`,
+      invoiceTitle: t("invoiceTitle") || "SALE INVOICE",
+      invoiceNoLabel: t("invoiceNoLabel") || "Sale Invoice No.",
       invoiceNo: invoiceNo || "",
-      currency: t("currencySymbol") || "Rs.",
-      total: Math.floor(total || 0),
+      dateLabel: t("saleDate") || "Sale Date",
+      saleDate: formattedSaleDate,
+      customerLabel: t("customer") || "Party",
+      customerName: customer?.name || "",
+      itemsLabel: t("items") || "Items",
+      items: (products || []).map((product) => {
+        const qty = product.quantity_str || String(product.quantity || 0);
+        const uom = getUomShortcut(product.unit_of_measurement);
+        return {
+          name: product.name,
+          quantity: `${t("qty") || "Qty"}: ${qty}${uom ? ` ${uom}` : ""}`,
+          amount: formatWhatsAppMoney(currency, calculateLineTotal(product)),
+        };
+      }),
+      subtotalLabel: t("subTotal") || "Subtotal",
+      subtotal: formatWhatsAppMoney(currency, subtotal || 0),
+      discountLabel: overallDiscount > 0 ? t("overallDiscount") : undefined,
+      discount:
+        overallDiscount > 0
+          ? formatWhatsAppMoney(currency, overallDiscount)
+          : undefined,
+      shippingLabel: shippingCharges > 0 ? t("shippingCharges") : undefined,
+      shipping:
+        shippingCharges > 0
+          ? formatWhatsAppMoney(currency, shippingCharges)
+          : undefined,
+      charges: (charges || [])
+        .filter((charge) => charge?.item)
+        .map((charge) => ({
+          label: charge.item,
+          amount: formatWhatsAppMoney(currency, charge.value || 0),
+        })),
+      totalLabel: t("total") || "Total",
+      total: formatWhatsAppMoney(currency, total || 0),
+      paidLabel: paidAmount > 0 ? t("paidAmount") || "Paid Amount" : undefined,
+      paid: paidAmount > 0 ? formatWhatsAppMoney(currency, paidAmount) : undefined,
+      balanceLabel:
+        remainingBalance > 0 ? t("remainingBalance") || "Remaining Balance" : undefined,
+      balance:
+        remainingBalance > 0
+          ? formatWhatsAppMoney(currency, remainingBalance)
+          : undefined,
+      notes: notes && notes !== thanks ? notes : undefined,
+      thanks,
+      shopName: companyName,
     });
 
-    const whatsappUrl = `https://wa.me/${normalized}?text=${encodeURIComponent(message)}`;
+    reservedWhatsAppWindow?.close();
 
-    // Open WhatsApp chat directly
-    window.open(whatsappUrl, "_blank", "noopener,noreferrer");
+    // Open WhatsApp Web during the click so Mac browsers do not block it after PDF work.
+    openWhatsAppChat(normalized, message, null, { force: true });
 
-    // Generate & download PDF
     setInternalSendingWhatsApp(true);
+    await new Promise((resolve) => setTimeout(resolve, 200));
     try {
-      const html2pdf = (await import("html2pdf.js")).default;
+      const mod = await import("html2pdf.js");
+      const html2pdf = (mod as any).default || mod;
+      const filename = `${invoiceNo || "invoice"}.pdf`;
+      const pdfBlob: Blob = await html2pdf()
+        .set(getInvoicePdfOptions(printFormat, filename) as any)
+        .from(invoiceRef.current)
+        .outputPdf("blob");
 
-      let opt: any;
-      switch (printFormat) {
-        case "thermal":
-        case "thermal58":
-        case "thermal80":
-          opt = getThermalPdfOptions(
-            printFormat === "thermal" ? "thermal80" : printFormat,
-            `${invoiceNo || "invoice"}_receipt.pdf`,
+      const pdfFile = new File([pdfBlob], filename, { type: "application/pdf" });
+      setPendingWhatsAppPdf(pdfFile);
+      downloadPdf(pdfBlob, filename);
+
+      try {
+        const shared = await shareInvoicePdfFile({
+          pdfBlob,
+          filename,
+          message,
+        });
+        if (shared) {
+          toast.success(
+            t("whatsappInvoiceShared") ||
+              "Choose WhatsApp to send the invoice PDF.",
           );
-          break;
-        case "letter":
-          opt = {
-            margin: 10,
-            filename: `${invoiceNo || "invoice"}_letter.pdf`,
-            image: { type: "jpeg", quality: 0.98 },
-            html2canvas: { scale: 2 },
-            jsPDF: { unit: "mm", format: "letter", orientation: "portrait" },
-          };
-          break;
-        case "a4":
-        default:
-          opt = {
-            margin: 10,
-            filename: `${invoiceNo || "invoice"}_a4.pdf`,
-            image: { type: "jpeg", quality: 0.98 },
-            html2canvas: { scale: 2 },
-            jsPDF: { unit: "mm", format: "a4", orientation: "portrait" },
-          };
-          break;
+          return;
+        }
+      } catch (shareError: any) {
+        if (shareError?.name === "AbortError") return;
       }
 
-      await html2pdf().set(opt).from(invoiceRef.current).save();
-
+      const reusedTab = didReuseWhatsAppTab();
       toast.success(
-        t("whatsappPdfNotice") ||
-          "PDF download ho gaya hai aur WhatsApp open ho gaya hai. Chat mein PDF attach karke send kar dein!"
+        t("whatsappPdfAttachNotice") ||
+          "WhatsApp Web is open with the invoice message. Attach the downloaded PDF in that chat, then send.",
+        {
+          duration: 14000,
+          action: reusedTab
+            ? {
+                label: t("sendOnWhatsApp") || "Send on WhatsApp",
+                onClick: () => {
+                  openWhatsAppChat(normalized, message, null, {
+                    force: true,
+                  });
+                },
+              }
+            : undefined,
+        },
       );
-    } catch (err) {
-      console.error("WhatsApp PDF download failed:", err);
+    } catch (err: any) {
+      if (err?.name === "AbortError") return;
+      console.error("WhatsApp invoice send failed:", err);
+      toast.error(
+        t("whatsappInvoiceSendFailed") ||
+          "Could not send the sale invoice on WhatsApp.",
+      );
     } finally {
       setInternalSendingWhatsApp(false);
     }
@@ -941,6 +1044,44 @@ export function InvoicePreviewDialog({
             </div>
 
             <div className="space-y-4 lg:space-y-6">
+              {pendingWhatsAppPdf && (
+                <div
+                  draggable
+                  onDragStart={(event) => {
+                    event.dataTransfer.effectAllowed = "copy";
+                    event.dataTransfer.items.add(pendingWhatsAppPdf);
+                    event.dataTransfer.setData(
+                      "text/plain",
+                      pendingWhatsAppPdf.name,
+                    );
+                  }}
+                  className="rounded-lg border border-dashed border-emerald-400 bg-emerald-50 p-3 text-left"
+                >
+                  <p className="text-xs font-semibold text-emerald-900">
+                    {t("whatsappPdfAttachTitle") || "Attach invoice PDF"}
+                  </p>
+                  <p className="mt-1 text-[11px] text-emerald-800">
+                    {t("whatsappPdfAttachHelp") ||
+                      "Drag this PDF into the WhatsApp chat, or download it and attach it with the paperclip."}
+                  </p>
+                  <div className="mt-2 flex items-center justify-between gap-2">
+                    <span className="truncate text-xs font-medium text-emerald-950">
+                      {pendingWhatsAppPdf.name}
+                    </span>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="h-8 shrink-0 text-xs"
+                      onClick={() =>
+                        downloadPdf(pendingWhatsAppPdf, pendingWhatsAppPdf.name)
+                      }
+                    >
+                      {t("downloadInvoice") || "Download"}
+                    </Button>
+                  </div>
+                </div>
+              )}
               {hidePaymentActions ? (
                 <div className="flex flex-col gap-3 sm:gap-4">
                   <div className="space-y-2 sm:space-y-3">
